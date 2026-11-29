@@ -2,6 +2,7 @@
 #include "CameraControls.h"
 #include "SPH/Core/SimulationEngine.h"
 
+class SimulationVisualisationLayer;
 class SimulationVisualizationScene;
 
 class SimVisUI :
@@ -20,11 +21,11 @@ public:
 	UI::Nodes::Label simulationInfoText{ *this };
 	UI::Nodes::Label runtimeInfoText{ static_cast<UI::Node&>(simulationInfoText) };
 
-	SimVisUI(UI::Engine& engine, SimulationVisualizationScene& scene);
+	SimVisUI(UI::Engine& engine, SimulationVisualisationLayer& scene);
 	~SimVisUI();
 
 	void UpdateSimulationExecutionInfo(uintMem stepsPerUpdate, float deltaTime, float executionTime, uint FPS);
 	void UpdateSimulationEngineInfo(SPH::SimulationEngine* simulationEngine);
 private:
-	SimulationVisualizationScene& scene;
+	SimulationVisualisationLayer& scene;
 };

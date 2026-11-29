@@ -1,8 +1,8 @@
 #include "pch.h"
 #include "SimVisUI.h"
-#include "SimulationVisualisationScene.h"
+#include "SimulationVisualisationLayer.h"
 
-SimVisUI::SimVisUI(UI::Engine& engine, SimulationVisualizationScene& scene)
+SimVisUI::SimVisUI(UI::Engine& engine, SimulationVisualisationLayer& scene)
 	: Screen(engine), cameraMouseFocusNode(*this), scene(scene)
 {
 	textStyle32 = "default32";

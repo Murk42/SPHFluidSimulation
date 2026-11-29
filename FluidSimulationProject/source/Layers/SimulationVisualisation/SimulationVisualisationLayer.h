@@ -1,11 +1,15 @@
 #pragma once
-#include "pch.h"
-#include "Scenes/Scene.h"
 #include "CameraControls.h"
 #include "SimVisUI.h"
-#include "SPH/OpenCL/OpenCLContext.h"
-#include "SPH/Graphics/ParticleRenderer.h"
 #include "SPH/Core/SceneBlueprint.h"
+#include "SPH/Graphics/ParticleRenderer.h"
+#include "SPH/OpenCL/OpenCLContext.h"
+#include "SPH/ParticleBufferManagers/ParticleBufferManagerGL.h"
+
+namespace SPH
+{
+	class SimulationEngine;
+}
 
 class Simulation
 {
@@ -20,8 +24,7 @@ public:
 	virtual void Render(const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) = 0;
 };
 
-class SimulationVisualizationScene :
-	public SceneBlueprint
+class SimulationVisualisationLayer : public AppLayer
 {
 public:
 	struct SimulationData
@@ -68,17 +71,17 @@ public:
 	uint FPS;
 	bool imagingMode = false;
 
-	SimulationVisualizationScene(OpenCLContext& clContext, cl_command_queue clCommandQueue, Graphics::OpenGL::RenderWindow_OpenGL& window);
-	~SimulationVisualizationScene();
-
-	void LoadScene();
+	SimulationVisualisationLayer(OpenCLContext& clContext, Graphics::OpenGL::RenderWindow_OpenGL& window);
+	~SimulationVisualisationLayer();
 
 	void Update() override;
-	void Render() override;
-	void OnEvent(const Input::GenericInputEvent& event) override;
+	void Render();
+
+	Input::EventProcessedState OnEvent(const Input::GenericInputEvent& event, bool processed) override;
+private:
+	void LoadScene();
+	void InitializeSystemAndSetAsCurrent(uintMem index);
 
 	void WindowResized(const Window::ResizedEvent& event);
-	EVENT_SUBSCRIPTION(SimulationVisualizationScene, WindowResized, window.resizedEventDispatcher);
-
-	void InitializeSystemAndSetAsCurrent(uintMem index);
+	EVENT_SUBSCRIPTION(SimulationVisualisationLayer, WindowResized, window.resizedEventDispatcher);
 };

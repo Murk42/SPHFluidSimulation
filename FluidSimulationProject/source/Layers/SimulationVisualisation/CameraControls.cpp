@@ -64,7 +64,7 @@ UI::Node::HitStatus CameraMouseFocusNode::HitTest(Vec2f)
 }
 
 CameraControls::CameraControls() :
-	cameraSpeed(4.0f), node(nullptr), firstFrame(false),
+	cameraSpeed(4.0f), node(nullptr), firstFrame(false), cameraAngles(0, 0), cameraPos(0, 0, 0),
 	FORWARD(false), LEFT(false), BACKWARD(false), RIGHT(false), UP(false), DOWN(false)
 {
 }

@@ -1,5 +1,6 @@
 #include "pch.h"
-#include "Scenes/SimulationVisualisationScene/SimulationVisualisationScene.h"
+#include "SimulationVisualisationLayer.h"
+
 #include "SPH/ParticleBufferManagers/RenderableCPUParticleBufferManager.h"
 #include "SPH/ParticleBufferManagers/RenderableGPUParticleBufferManager.h"
 #include "SPH/SimulationEngines/SimulationEngineCPU.h"
@@ -71,7 +72,7 @@ public:
 
 	GPUSimulation(SPH::ParticleRenderer& particleRenderer, cl_context clContext, cl_device_id clDevice, cl_command_queue clQueue, SPH::SceneBlueprint& simulationSceneBlueprint) :
 		particleRenderer(particleRenderer),
-		dynamicParticleBufferManager(clContext, clDevice, clQueue), 
+		dynamicParticleBufferManager(clContext, clDevice, clQueue),
 		staticParticleBufferManager(clContext, clDevice, clQueue),
 		engine(clContext, clDevice, clQueue)
 	{
@@ -112,8 +113,12 @@ public:
 	}
 };
 
-SimulationVisualizationScene::SimulationVisualizationScene(OpenCLContext& clContext, cl_command_queue clCommandQueue, Graphics::OpenGL::RenderWindow_OpenGL& window) :
-	clContext(clContext), clCommandQueue(clCommandQueue), graphicsContext(*window.GetGraphicsContext()), window(window), currentSimulationIndex(0)
+SimulationVisualisationLayer::SimulationVisualisationLayer(OpenCLContext& clContext, Graphics::OpenGL::RenderWindow_OpenGL& window) :
+	clContext(clContext), 
+	clCommandQueue(clContext.GetCommandQueue(true, true)),
+	graphicsContext(*window.GetGraphicsContext()), 
+	window(window), 
+	currentSimulationIndex(0)
 {
 	ResourceRef<UI::FontFace> fontFace = resourceManager.LoadResource<UI::FontFace>("assets/fonts/Hack-Regular.ttf", 0);
 	auto fontDataResolver = UIEngine.GetFontManager().AddFontFace("default", fontFace);
@@ -138,16 +143,11 @@ SimulationVisualizationScene::SimulationVisualizationScene(OpenCLContext& clCont
 	cameraControls.SetAsTargetNode(&UIScreen.cameraMouseFocusNode);
 }
 
-void SimulationVisualizationScene::LoadScene()
-{
-	simulationSceneBlueprint.LoadScene("assets/simulationScenes/triangleTestScene.json");
-}
-
-SimulationVisualizationScene::~SimulationVisualizationScene()
+SimulationVisualisationLayer::~SimulationVisualisationLayer()
 {
 }
 
-void SimulationVisualizationScene::Update()
+void SimulationVisualisationLayer::Update()
 {
 	float dt = frameStopwatch.Reset();
 	float simulationDeltaTime = 0.01f;
@@ -181,9 +181,11 @@ void SimulationVisualizationScene::Update()
 	cameraControls.Update();
 
 	UIScreen.Update();
+
+	Render();
 }
 
-void SimulationVisualizationScene::Render()
+void SimulationVisualisationLayer::Render()
 {
 	auto& framebuffer = window.AcquireNextFramebuffer();
 	Graphics::RenderContext_OpenGL renderContext{ framebuffer };
@@ -210,9 +212,10 @@ void SimulationVisualizationScene::Render()
 	window.PresentFramebuffer(framebuffer);
 }
 
-void SimulationVisualizationScene::OnEvent(const Input::GenericInputEvent& event)
+Input::EventProcessedState SimulationVisualisationLayer::OnEvent(const Input::GenericInputEvent& event, bool processed)
 {
-	if (event.TryProcess([&](const Input::KeyDownEvent& event)
+	auto processedState = event.Visit<Input::EventProcessedState>(Visitor{
+		[&](const Input::KeyDownEvent& event)
 		{
 			using namespace Input;
 			using enum Key;
@@ -263,29 +266,37 @@ void SimulationVisualizationScene::OnEvent(const Input::GenericInputEvent& event
 				break;
 			}
 			default:
-				return false;
+				return Input::EventProcessedState::NotProcessed;
 			}
-			return true;
-		}))
-		return;
+			return Input::EventProcessedState::Processed;
+		},
+		[]() { return Input::EventProcessedState::NotProcessed; }
+	});
+	if (processedState) return processedState;
 
-	if (UIEngine.ProcessInputEvent(event))
-		return;
-
-	
+	processedState = UIEngine.ProcessInputEvent(event);
+	if (processedState) return processedState;
+		
+	return { };
 }
 
-void SimulationVisualizationScene::WindowResized(const Window::ResizedEvent& event)
+void SimulationVisualisationLayer::LoadScene()
 {
-	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
-	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
+	simulationSceneBlueprint.LoadScene("assets/simulationScenes/triangleTestScene.json");
+
 }
 
-void SimulationVisualizationScene::InitializeSystemAndSetAsCurrent(uintMem index)
+void SimulationVisualisationLayer::InitializeSystemAndSetAsCurrent(uintMem index)
 {
 	currentSimulationIndex = index;
 
 	currentSimulation = simulations[index]();
 
 	UIScreen.UpdateSimulationEngineInfo(currentSimulation != nullptr ? &currentSimulation->GetSimulationEngine() : nullptr);
+}
+
+void SimulationVisualisationLayer::WindowResized(const Window::ResizedEvent& event)
+{
+	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
+	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
 }

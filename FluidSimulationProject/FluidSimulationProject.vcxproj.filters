@@ -21,30 +21,27 @@
     <ClCompile Include="source\pch.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\Scenes\SimulationVisualisationScene\SimVisUI.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="source\Scenes\SimulationVisualisationScene\SimulationVisualisationScene.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="source\Scenes\ProfilingScene\ProfilingScene.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="source\Scenes\ProfilingScene\ProfilingUI.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="source\Scenes\SimulationVisualisationScene\CameraControls.cpp">
+    <ClCompile Include="source\MainThread.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="source\Layers\SimulationVisualisation\CameraControls.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="source\Layers\SimulationVisualisation\SimVisUI.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="source\Layers\SimulationVisualisation\SimulationVisualisationLayer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\pch.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="source\Scenes\SimulationVisualisationScene\SimVisUI.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="source\Scenes\SimulationVisualisationScene\SimulationVisualisationScene.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="source\Scenes\Scene.h">
@@ -62,7 +59,16 @@
     <ClInclude Include="source\JSONParsing.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="source\Scenes\SimulationVisualisationScene\CameraControls.h">
+    <ClInclude Include="source\MainThread.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="source\Layers\SimulationVisualisation\SimulationVisualisationLayer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="source\Layers\SimulationVisualisation\CameraControls.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="source\Layers\SimulationVisualisation\SimVisUI.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

@@ -204,29 +204,31 @@
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="source\Layers\SimulationVisualisation\CameraControls.cpp" />
+    <ClCompile Include="source\Layers\SimulationVisualisation\SimulationVisualisationLayer.cpp" />
+    <ClCompile Include="source\Layers\SimulationVisualisation\SimVisUI.cpp" />
     <ClCompile Include="source\main.cpp" />
+    <ClCompile Include="source\MainThread.cpp" />
     <ClCompile Include="source\Scenes\ProfilingScene\ProfilingScene.cpp" />
     <ClCompile Include="source\Scenes\ProfilingScene\ProfilingUI.cpp" />
-    <ClCompile Include="source\Scenes\SimulationVisualisationScene\CameraControls.cpp" />
-    <ClCompile Include="source\Scenes\SimulationVisualisationScene\SimulationVisualisationScene.cpp" />
     <ClCompile Include="source\pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="source\Scenes\SimulationVisualisationScene\SimVisUI.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="source\json.hpp" />
     <ClInclude Include="source\JSONParsing.h" />
+    <ClInclude Include="source\Layers\SimulationVisualisation\CameraControls.h" />
+    <ClInclude Include="source\Layers\SimulationVisualisation\SimulationVisualisationLayer.h" />
+    <ClInclude Include="source\Layers\SimulationVisualisation\SimVisUI.h" />
     <ClInclude Include="source\pch.h" />
     <ClInclude Include="source\Scenes\ProfilingScene\ProfilingScene.h" />
     <ClInclude Include="source\Scenes\ProfilingScene\ProfilingUI.h" />
     <ClInclude Include="source\Scenes\Scene.h" />
-    <ClInclude Include="source\Scenes\SimulationVisualisationScene\CameraControls.h" />
-    <ClInclude Include="source\Scenes\SimulationVisualisationScene\SimulationVisualisationScene.h" />
-    <ClInclude Include="source\Scenes\SimulationVisualisationScene\SimVisUI.h" />
+    <ClInclude Include="source\MainThread.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="assets\simulationProfiles\increasingBoxSizeProfiles.json" />
