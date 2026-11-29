@@ -49,8 +49,8 @@ namespace SPH
 		return (value + multiple - 1) / multiple * multiple;
 	}
 
-	SimulationEngineGPUKernels::SimulationEngineGPUKernels(cl_context clContext, cl_device_id clDevice)
-		: clContext(clContext), clDevice(clDevice)
+	SimulationEngineGPUKernels::SimulationEngineGPUKernels(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue)
+		: clDevice(clDevice), clContext(clContext), clCommandQueue(clCommandQueue)
 	{
 		uint minorVersion, majorVersion;
 		GetDeviceVersion(clDevice, majorVersion, minorVersion);
@@ -80,7 +80,7 @@ namespace SPH
 		clReleaseKernel(updateParticlesPressureKernel);
 		clReleaseKernel(updateParticlesDynamicsKernel);
 	}
-	void SimulationEngineGPUKernels::EnqueueInclusiveScanKernels(cl_command_queue clCommandQueue, cl_mem hashMap, uintMem hashMapSize, uintMem dynamicParticlesHashMapGroupSize, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueInclusiveScanKernels(cl_mem hashMap, uintMem hashMapSize, uintMem dynamicParticlesHashMapGroupSize, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		cl::Event waitEvent;
 		cl::Event signalEvent;
@@ -126,7 +126,7 @@ namespace SPH
 		*finishedEvent = waitEvent();
 		waitEvent() = nullptr;
 	}
-	void SimulationEngineGPUKernels::EnqueuePrepareStaticParticlesHashMapKernel(cl_command_queue clCommandQueue, cl_mem hashMap, uintMem hashMapSize, cl_mem inParticles, uintMem particleCount, float maxInteractionDistance, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueuePrepareStaticParticlesHashMapKernel(cl_mem hashMap, uintMem hashMapSize, cl_mem inParticles, uintMem particleCount, float maxInteractionDistance, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		uint64 threadIDNull = 0;
 		uint64 targetGlobalWorkSize = particleCount;
@@ -142,7 +142,7 @@ namespace SPH
 		size_t globalWorkSize = supportsNonUniformWorkGroups ? targetGlobalWorkSize : RoundToMultiple(targetGlobalWorkSize, localWorkSize);
 		CL_CALL(clEnqueueNDRangeKernel(clCommandQueue, prepareStaticParticlesHashMapKernel, 1, &globalWorkOffset, &globalWorkSize, &localWorkSize, waitEvents.Count(), waitEvents.Ptr(), finishedEvent));
 	}
-	void SimulationEngineGPUKernels::EnqueueReorderStaticParticlesAndFinishHashMapKernel(cl_command_queue clCommandQueue, cl_mem hashMap, uintMem hashMapSize, cl_mem inParticles, cl_mem outParticles, uintMem particleCount, float maxInteractionDistance, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueReorderStaticParticlesAndFinishHashMapKernel(cl_mem hashMap, uintMem hashMapSize, cl_mem inParticles, cl_mem outParticles, uintMem particleCount, float maxInteractionDistance, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		uint64 threadIDNull = 0;
 		uint64 targetGlobalWorkSize = particleCount;
@@ -159,7 +159,7 @@ namespace SPH
 		size_t globalWorkSize = supportsNonUniformWorkGroups ? targetGlobalWorkSize : RoundToMultiple(targetGlobalWorkSize, localWorkSize);
 		CL_CALL(clEnqueueNDRangeKernel(clCommandQueue, reorderStaticParticlesAndFinishHashMapKernel, 1, &globalWorkOffset, &globalWorkSize, &localWorkSize, waitEvents.Count(), waitEvents.Ptr(), finishedEvent));
 	}
-	void SimulationEngineGPUKernels::EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(cl_command_queue clCommandQueue, cl_mem hashMap, uintMem hashMapSize, cl_mem particles, uintMem particleCount, float maxInteractionDistance, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(cl_mem hashMap, uintMem hashMapSize, cl_mem particles, uintMem particleCount, float maxInteractionDistance, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		uint64 threadIDNull = 0;
 		uint64 targetGlobalWorkSize = particleCount;
@@ -175,7 +175,7 @@ namespace SPH
 		size_t globalWorkSize = supportsNonUniformWorkGroups ? targetGlobalWorkSize : RoundToMultiple(targetGlobalWorkSize, localWorkSize);
 		CL_CALL(clEnqueueNDRangeKernel(clCommandQueue, computeDynamicParticlesHashAndPrepareHashMapKernel, 1, &globalWorkOffset, &globalWorkSize, &localWorkSize, waitEvents.Count(), waitEvents.Ptr(), finishedEvent));
 	}
-	void SimulationEngineGPUKernels::EnqueueReorderDynamicParticlesAndFinishHashMapKernel(cl_command_queue clCommandQueue, cl_mem particleMap, cl_mem hashMap, cl_mem inParticles, cl_mem outParticles, uintMem particleCount, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueReorderDynamicParticlesAndFinishHashMapKernel(cl_mem particleMap, cl_mem hashMap, cl_mem inParticles, cl_mem outParticles, uintMem particleCount, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		uint64 threadIDNull = 0;
 		uint64 targetGlobalWorkSize = particleCount;
@@ -191,7 +191,7 @@ namespace SPH
 		size_t globalWorkSize = supportsNonUniformWorkGroups ? targetGlobalWorkSize : RoundToMultiple(targetGlobalWorkSize, localWorkSize);
 		CL_CALL(clEnqueueNDRangeKernel(clCommandQueue, reorderDynamicParticlesAndFinishHashMapKernel, 1, &globalWorkOffset, &globalWorkSize, &localWorkSize, waitEvents.Count(), waitEvents.Ptr(), finishedEvent));
 	}
-	void SimulationEngineGPUKernels::EnqueueFillDynamicParticleMapAndFinishHashMapKernel(cl_command_queue clCommandQueue, cl_mem particleMap, cl_mem hashMap, cl_mem particles, uintMem particleCount, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueFillDynamicParticleMapAndFinishHashMapKernel(cl_mem particleMap, cl_mem hashMap, cl_mem particles, uintMem particleCount, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		cl_int ret = 0;
 
@@ -208,49 +208,25 @@ namespace SPH
 		size_t globalWorkSize = supportsNonUniformWorkGroups ? targetGlobalWorkSize : RoundToMultiple(targetGlobalWorkSize, localWorkSize);
 		CL_CALL(clEnqueueNDRangeKernel(clCommandQueue, fillDynamicParticleMapAndFinishHashMapKernel, 1, &globalWorkOffset, &globalWorkSize, &localWorkSize, waitEvents.Count(), waitEvents.Ptr(), finishedEvent));
 	}
-	void SimulationEngineGPUKernels::EnqueueUpdateParticlesPressureKernel(cl_command_queue clCommandQueue, cl_mem dynamicParticlesHashMap, uintMem dynamicParticlesHashMapSize, cl_mem staticParticlesHashMap, uintMem staticParticlesHashMapSize, cl_mem particleMap, cl_mem particleReadBuffer, cl_mem particleWriteBuffer, cl_mem staticParticlesBuffer, uintMem dynamicParticlesCount, uintMem staticParticlesCount, cl_mem particleBehaviourParameters, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueUpdateParticlesPressureKernel(uintMem dynamicParticlesCount, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		const uint64 threadIDNull = 0;
 		uint64 targetGlobalWorkSize = dynamicParticlesCount;
 
 		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 0, sizeof(uint64), &threadIDNull));
 		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 1, sizeof(uintMem), &dynamicParticlesCount));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 2, sizeof(uintMem), &dynamicParticlesHashMapSize));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 3, sizeof(uintMem), &staticParticlesCount));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 4, sizeof(uintMem), &staticParticlesHashMapSize));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 5, sizeof(cl_mem), &particleReadBuffer));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 6, sizeof(cl_mem), &particleWriteBuffer));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 7, sizeof(cl_mem), &dynamicParticlesHashMap));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 8, sizeof(cl_mem), &particleMap));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 9, sizeof(cl_mem), &staticParticlesBuffer));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 10, sizeof(cl_mem), &staticParticlesHashMap));
-		CL_CALL(clSetKernelArg(updateParticlesPressureKernel, 11, sizeof(cl_mem), &particleBehaviourParameters));
 
 		size_t localWorkSize = updateParticlesPressureKernelWorkGroupSize;
 		size_t globalWorkOffset = 0;
 		size_t globalWorkSize = supportsNonUniformWorkGroups ? targetGlobalWorkSize : RoundToMultiple(targetGlobalWorkSize, localWorkSize);
 		CL_CALL(clEnqueueNDRangeKernel(clCommandQueue, updateParticlesPressureKernel, 1, &globalWorkOffset, &globalWorkSize, &localWorkSize, waitEvents.Count(), waitEvents.Ptr(), finishedEvent));
 	}
-	void SimulationEngineGPUKernels::EnqueueUpdateParticlesDynamicsKernel(cl_command_queue clCommandQueue, cl_mem dynamicParticlesHashMap, uintMem dynamicParticlesHashMapSize, cl_mem staticParticlesHashMap, uintMem staticParticlesHashMapSize, cl_mem particleMap, cl_mem particleReadBuffer, cl_mem particleWriteBuffer, cl_mem staticParticlesBuffer, uintMem dynamicParticlesCount, uintMem staticParticlesCount, cl_mem particleBehaviourParameters, float deltaTime, uint64 triangleCount, cl_mem triangles, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
+	void SimulationEngineGPUKernels::EnqueueUpdateParticlesDynamicsKernel(uintMem dynamicParticlesCount, ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const
 	{
 		const uint64 threadIDNull = 0;
 		uint64 targetGlobalWorkSize = dynamicParticlesCount;
 
 		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 0, sizeof(uint64), &threadIDNull));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 1, sizeof(uintMem), &dynamicParticlesCount));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 2, sizeof(uintMem), &dynamicParticlesHashMapSize));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 3, sizeof(uintMem), &staticParticlesCount));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 4, sizeof(uintMem), &staticParticlesHashMapSize));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 5, sizeof(cl_mem), &particleReadBuffer));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 6, sizeof(cl_mem), &particleWriteBuffer));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 7, sizeof(cl_mem), &dynamicParticlesHashMap));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 8, sizeof(cl_mem), &particleMap));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 9, sizeof(cl_mem), &staticParticlesBuffer));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 10, sizeof(cl_mem), &staticParticlesHashMap));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 11, sizeof(float), &deltaTime));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 12, sizeof(cl_mem), &particleBehaviourParameters));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 13, sizeof(uint64), &triangleCount));
-		CL_CALL(clSetKernelArg(updateParticlesDynamicsKernel, 14, sizeof(cl_mem), triangles == NULL ? nullptr : &triangles));
 
 		size_t localWorkSize = updateParticlesDynamicsKernelWorkGroupSize;
 		size_t globalWorkOffset = 0;

@@ -10,12 +10,17 @@ class SimVisUI :
 public:
 	CameraMouseFocusNode cameraMouseFocusNode;
 
-	UI::Nodes::Label titleText;
-	UI::Nodes::Label controlsInfoText;
-	UI::Nodes::Label simulationInfoText;
-	UI::Nodes::Label runtimeInfoText;
+	UI::StyleID textStyle32;
+	UI::StyleID textStyle16;
+	UI::StyleID textStyle12;
+	UI::StyleID controlsTextStyle12;
 
-	SimVisUI(ResourceManager& resourceManager, SimulationVisualizationScene& scene);
+	UI::Nodes::Label titleText{ *this };
+	UI::Nodes::Label controlsInfoText{ *this };
+	UI::Nodes::Label simulationInfoText{ *this };
+	UI::Nodes::Label runtimeInfoText{ static_cast<UI::Node&>(simulationInfoText) };
+
+	SimVisUI(UI::Engine& engine, SimulationVisualizationScene& scene);
 	~SimVisUI();
 
 	void UpdateSimulationExecutionInfo(uintMem stepsPerUpdate, float deltaTime, float executionTime, uint FPS);

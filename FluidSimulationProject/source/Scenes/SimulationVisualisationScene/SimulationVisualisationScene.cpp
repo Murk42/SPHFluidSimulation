@@ -8,6 +8,8 @@
 class CPUSimulation : public Simulation
 {
 public:
+	SPH::ParticleRenderer& particleRenderer;
+
 	SPH::RenderableCPUParticleBufferManager dynamicParticleBufferManager;
 	SPH::RenderableCPUParticleBufferManager staticParticleBufferManager;
 	SPH::SimulationEngineCPU engine;
@@ -15,8 +17,8 @@ public:
 	SPH::ParticleBufferManagerRenderCache dynamicParticlesRenderCache;
 	SPH::ParticleBufferManagerRenderCache staticParticlesRenderCache;
 
-	CPUSimulation(SPH::SceneBlueprint& simulationSceneBlueprint)
-		: engine(std::thread::hardware_concurrency())
+	CPUSimulation(SPH::ParticleRenderer& particleRenderer, SPH::SceneBlueprint& simulationSceneBlueprint)
+		: particleRenderer(particleRenderer), engine(std::thread::hardware_concurrency())
 	{
 		engine.Initialize(simulationSceneBlueprint, dynamicParticleBufferManager, staticParticleBufferManager);
 		dynamicParticlesRenderCache.SetParticleBufferManagerRenderData(dynamicParticleBufferManager);
@@ -43,29 +45,23 @@ public:
 	{
 		engine.Update(dt, simulationSteps);
 	}
-	void Render(const Graphics::RendererRegistry& registry, const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) override
+	void Render(const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) override
 	{
 		dynamicParticleBufferManager.PrepareForRendering();
 		staticParticleBufferManager.PrepareForRendering();
 
-		auto particleRenderer = registry.GetRenderer<SPH::ParticleRenderer>();
-
-		if (particleRenderer == nullptr)
-		{
-			BLAZE_LOG_WARNING("Couldn't find particle renderer");
-			return;
-		}
-
-		particleRenderer->StartRender(renderContext);
-		particleRenderer->Render(dynamicParticlesRenderCache, modelMatrix, 0xffffffff, 0.1f);
-		particleRenderer->Render(staticParticlesRenderCache, modelMatrix, 0xff0000ff, 0.03f);
-		particleRenderer->EndRender(renderContext);
+		particleRenderer.StartRender(renderContext);
+		particleRenderer.Render(dynamicParticlesRenderCache, modelMatrix, 0xffffffff_rgba, 0.1f);
+		particleRenderer.Render(staticParticlesRenderCache, modelMatrix, 0xff0000ff_rgba, 0.03f);
+		particleRenderer.EndRender(renderContext);
 	}
 };
 
 class GPUSimulation : public Simulation
 {
 public:
+	SPH::ParticleRenderer& particleRenderer;
+
 	SPH::RenderableGPUParticleBufferManagerWithoutCLGLInterop dynamicParticleBufferManager;
 	SPH::RenderableGPUParticleBufferManagerWithoutCLGLInterop staticParticleBufferManager;
 	SPH::SimulationEngineGPU engine;
@@ -73,7 +69,8 @@ public:
 	SPH::ParticleBufferManagerRenderCache dynamicParticlesRenderCache;
 	SPH::ParticleBufferManagerRenderCache staticParticlesRenderCache;
 
-	GPUSimulation(cl_context clContext, cl_device_id clDevice, cl_command_queue clQueue, SPH::SceneBlueprint& simulationSceneBlueprint) :
+	GPUSimulation(SPH::ParticleRenderer& particleRenderer, cl_context clContext, cl_device_id clDevice, cl_command_queue clQueue, SPH::SceneBlueprint& simulationSceneBlueprint) :
+		particleRenderer(particleRenderer),
 		dynamicParticleBufferManager(clContext, clDevice, clQueue), 
 		staticParticleBufferManager(clContext, clDevice, clQueue),
 		engine(clContext, clDevice, clQueue)
@@ -103,43 +100,42 @@ public:
 	{
 		engine.Update(dt, simulationSteps);
 	}
-	void Render(const Graphics::RendererRegistry& registry, const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) override
+	void Render(const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) override
 	{
 		dynamicParticleBufferManager.PrepareForRendering();
 		staticParticleBufferManager.PrepareForRendering();
 
-		auto particleRenderer = registry.GetRenderer<SPH::ParticleRenderer>();
-
-		if (particleRenderer == nullptr)
-		{
-			BLAZE_LOG_WARNING("Couldn't find particle renderer");
-			return;
-		}
-
-		particleRenderer->StartRender(renderContext);
-		particleRenderer->Render(dynamicParticlesRenderCache, modelMatrix, 0xffffffff, 0.1f);
-		particleRenderer->Render(staticParticlesRenderCache, modelMatrix, 0xff0000ff, 0.03f);
-		particleRenderer->EndRender(renderContext);
+		particleRenderer.StartRender(renderContext);
+		particleRenderer.Render(dynamicParticlesRenderCache, modelMatrix, 0xffffffff_rgba, 0.1f);
+		particleRenderer.Render(staticParticlesRenderCache, modelMatrix, 0xff0000ff_rgba, 0.03f);
+		particleRenderer.EndRender(renderContext);
 	}
 };
 
 SimulationVisualizationScene::SimulationVisualizationScene(OpenCLContext& clContext, cl_command_queue clCommandQueue, Graphics::OpenGL::RenderWindow_OpenGL& window) :
-	clContext(clContext), clCommandQueue(clCommandQueue), graphicsContext(window.GetGraphicsContext()), window(window), currentSimulationIndex(0)
+	clContext(clContext), clCommandQueue(clCommandQueue), graphicsContext(*window.GetGraphicsContext()), window(window), currentSimulationIndex(0)
 {
-	fontManager->AddFontFace("default", resourceManager.LoadResource<UI::FontFace>("default", "assets/fonts/Hack-Regular.ttf", 0));
-	fontManager->CreateFontAtlas("default", { 16, 32, 64 }, antialiasedTextRenderer);
-	UISystem.SetScreen<SimVisUI>(resourceManager, *this);	
+	ResourceRef<UI::FontFace> fontFace = resourceManager.LoadResource<UI::FontFace>("assets/fonts/Hack-Regular.ttf", 0);
+	auto fontDataResolver = UIEngine.GetFontManager().AddFontFace("default", fontFace);
+	fontDataResolver->SetAtlasSizes({ 16, 32, 64 });
 
-	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveMatrix(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
-	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveMatrix(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
-	basicMeshRenderer.SetShadingOptions(Vec3f(0, -1, 0), 0xffffff);
+	UIEngine.GetStyleManager().AddStyle("default32", UI::TextStyle{ fontDataResolver, 32 });
+	UIEngine.GetStyleManager().AddStyle("default16", UI::TextStyle{ fontDataResolver, 16 });
+	UIEngine.GetStyleManager().AddStyle("default12", UI::TextStyle{ fontDataResolver, 12 });
+	UIEngine.GetStyleManager().AddStyle("controls12", UI::TextStyle{ fontDataResolver, 12, 0xf5f5f580_rgba });
+
+	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
+	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
+	basicMeshRenderer.SetShadingOptions(Vec3f(0, -1, 0), 0xffffff_rgb);
 
 	LoadScene();
 
-	simulations.AddBack([&]() -> Handle<Simulation> { return Handle<Simulation>::CreateDerived<CPUSimulation>(simulationSceneBlueprint); });
-	simulations.AddBack([&]() -> Handle<Simulation> { return Handle<Simulation>::CreateDerived<GPUSimulation>(clContext.context, clContext.device, this->clCommandQueue, simulationSceneBlueprint); });
+	simulations.AddBack([&]() -> Handle<Simulation> { return Handle<CPUSimulation>::Create(particleRenderer, simulationSceneBlueprint); });
+	simulations.AddBack([&]() -> Handle<Simulation> { return Handle<GPUSimulation>::Create(particleRenderer, clContext.context, clContext.device, this->clCommandQueue, simulationSceneBlueprint); });
 
 	InitializeSystemAndSetAsCurrent(1);
+
+	cameraControls.SetAsTargetNode(&UIScreen.cameraMouseFocusNode);
 }
 
 void SimulationVisualizationScene::LoadScene()
@@ -178,35 +174,40 @@ void SimulationVisualizationScene::Update()
 		FPSCount = 0;
 	}
 
-	static_cast<SimVisUI*>(UISystem.GetScreen())->UpdateSimulationExecutionInfo(simulationStepsPerUpdate, simulationDeltaTime, simulationExecutionTime, FPS);
+	UIEngine.Update();
+
+	UIScreen.UpdateSimulationExecutionInfo(simulationStepsPerUpdate, simulationDeltaTime, simulationExecutionTime, FPS);
 
 	cameraControls.Update();
 
-	(UISystem.GetScreen())->Update();
+	UIScreen.Update();
 }
 
-void SimulationVisualizationScene::Render(const Graphics::RenderContext& renderContext)
+void SimulationVisualizationScene::Render()
 {
-	window.ClearRenderBuffers();
+	auto& framebuffer = window.AcquireNextFramebuffer();
+	Graphics::RenderContext_OpenGL renderContext{ framebuffer };
+	framebuffer.ClearColor(clearColor);
+	framebuffer.ClearDepth();
 
 	particleRenderer.SetViewMatrix(cameraControls.GetViewMatrix());
 
 	if (currentSimulation)
-		currentSimulation->Render(rendererRegistry, renderContext, simulationModelMatrix);
-			
+		currentSimulation->Render(renderContext, simulationModelMatrix);
+
 	basicMeshRenderer.SetViewMatrix(cameraControls.GetViewMatrix());
 	basicMeshRenderer.StartRender(renderContext);
-	basicMeshRenderer.Render(simulationSceneBlueprint.GetMesh().GetVertices(), simulationSceneBlueprint.GetMesh().GetIndices(), simulationModelMatrix, 0x80000080, renderContext);
-	basicMeshRenderer.EndRender(renderContext);
+	basicMeshRenderer.Render(simulationSceneBlueprint.GetMesh().GetVertices(), simulationSceneBlueprint.GetMesh().GetIndices(), simulationModelMatrix, 0x80000080_rgba);
+	basicMeshRenderer.EndRender();
 
 	if (!imagingMode)
 	{
 		graphicsContext.EnableDepthTest(false);
-		UISystem.Render();
+		UIEngine.Render(renderContext);
 		graphicsContext.EnableDepthTest(true);
 	}
 
-	window.Present();
+	window.PresentFramebuffer(framebuffer);
 }
 
 void SimulationVisualizationScene::OnEvent(const Input::GenericInputEvent& event)
@@ -250,13 +251,13 @@ void SimulationVisualizationScene::OnEvent(const Input::GenericInputEvent& event
 					imagingMode = !imagingMode;
 					if (imagingMode)
 					{
-						graphicsContext.SetClearColor(0xffffffff);
+						clearColor = 0xffffffff_rgba;
 						cameraControls.SetCameraPos(imagingCameraPos);
 						cameraControls.SetCameraAngles(imagingCameraAngles);
 					}
 					else
 					{
-						graphicsContext.SetClearColor(0x000000ff);
+						clearColor = 0x000000ff_rgba;
 					}
 				}
 				break;
@@ -268,7 +269,7 @@ void SimulationVisualizationScene::OnEvent(const Input::GenericInputEvent& event
 		}))
 		return;
 
-	if (UISystem.ProcessInputEvent(event, false))
+	if (UIEngine.ProcessInputEvent(event))
 		return;
 
 	
@@ -276,8 +277,8 @@ void SimulationVisualizationScene::OnEvent(const Input::GenericInputEvent& event
 
 void SimulationVisualizationScene::WindowResized(const Window::ResizedEvent& event)
 {
-	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveMatrix(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
-	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveMatrix(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
+	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
+	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
 }
 
 void SimulationVisualizationScene::InitializeSystemAndSetAsCurrent(uintMem index)
@@ -286,5 +287,5 @@ void SimulationVisualizationScene::InitializeSystemAndSetAsCurrent(uintMem index
 
 	currentSimulation = simulations[index]();
 
-	static_cast<SimVisUI*>(UISystem.GetScreen())->UpdateSimulationEngineInfo(currentSimulation != nullptr ? &currentSimulation->GetSimulationEngine() : nullptr);
+	UIScreen.UpdateSimulationEngineInfo(currentSimulation != nullptr ? &currentSimulation->GetSimulationEngine() : nullptr);
 }

@@ -27,7 +27,7 @@ namespace SPH
 		ParticleBufferManagerGL* renderData;
 	};
 
-	class ParticleRenderer : public Graphics::RendererBase
+	class ParticleRenderer
 	{
 	public:
 		ParticleRenderer(Graphics::OpenGL::GraphicsContext_OpenGL& graphicsContext);
@@ -36,14 +36,10 @@ namespace SPH
 		void SetProjectionMatrix(const Mat4f& projectionMatrix);
 		void SetViewMatrix(const Mat4f& viewMatrix);
 
-		void StartRender(const Graphics::RenderContext& renderContext) override;
-		void EndRender(const Graphics::RenderContext& renderContext) override;
+		void StartRender(const Graphics::RenderContext& renderContext);
+		void EndRender(const Graphics::RenderContext& renderContext);
 
 		void Render(ParticleBufferManagerRenderCache& renderCache, const Mat4f& modelMatrix, ColorRGBAf particleColor, float particleSize);
-
-		uint64 GetTypeID() const override { return RendererBase::GetTypeID<ParticleRenderer>(); }
-
-		Graphics::OpenGL::GraphicsContext_OpenGL& GetGraphicsContext() const override { return graphicsContext; }
 	protected:
 		Graphics::OpenGL::GraphicsContext_OpenGL& graphicsContext;
 

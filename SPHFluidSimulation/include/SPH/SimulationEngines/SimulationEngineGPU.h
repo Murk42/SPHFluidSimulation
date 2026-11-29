@@ -15,7 +15,7 @@ namespace SPH
 		SimulationEngineGPU(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue);
 		~SimulationEngineGPU();
 
-		void Clear() override;		
+		void Clear() override;
 		void Initialize(SceneBlueprint& scene, ParticleBufferManager& dynamicParticlesBufferManager, ParticleBufferManager& staticParticlesBufferManager) override;
 		void Update(float dt, uint simulationStepCount) override;
 
@@ -43,6 +43,9 @@ namespace SPH
 
 		ParticleBehaviourParameters particleBehaviourParameters;
 
+		cl_mem triangleHashMap = nullptr;
+		uintMem triangleHashMapSize = 0;
+		cl_mem triangleIndices = nullptr;
 		cl_mem triangles = nullptr;
 		uintMem triangleCount = 0;
 
@@ -65,8 +68,37 @@ namespace SPH
 		Array<uint32> debugParticleMapArray;
 #pragma endregion DEBUG_BUFFERS_GPU
 
-		void InitializeStaticParticles(SceneBlueprint& scene, ParticleBufferManager& staticParticlesBufferManager);
-		void InitializeDynamicParticles(SceneBlueprint& scene, ParticleBufferManager& dynamicParticlesBufferManager);
+		bool CheckKernelFeatures();
+		bool CheckDeviceExtensions();
+		bool CheckCommandQueueProperties();
+
+		bool AllocateStaticParticlesHashMap(uintMem staticParticlesCount);
+		bool InitializeStaticParticlesHashMap(cl_mem staticParticles, uintMem staticParticleCount, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent);
+		bool LoadStaticParticlesToGPUMemory(SceneBlueprint& scene, uintMem& staticParticlesCount, cl_mem* tempStaticParticles);
+		bool ReorderStaticParticlesIntoBufferManager(uintMem staticParticlesCount, cl_mem staticParticles, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent);
+
+		bool AllocateDynamicParticlesHashMap(uintMem dynamicParticlesCount);
+		bool InitializeDynamicParticlesHashMap(cl_mem dynamicParticles, uintMem dynamicParticlesCount, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent);
+		bool LoadDynamicParticlesInfoBufferManager(SceneBlueprint& scene, uintMem& dynamicParticlesCount);
+		bool ReorderDynamicParticlesIntoBufferManager(cl_mem dynamicParticles, uintMem dynamicParticlesCount, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent);
+		bool AllocateParticleMap(uintMem dynamicParticlesCount);
+
+		bool InitializeParticleBehaviourParameters(SceneBlueprint& scene);
+		bool InitializeStaticParticles(SceneBlueprint& scene);
+		bool InitializeDynamicParticles(SceneBlueprint& scene);
+		bool InitializeMesh(SceneBlueprint& scene);
+
+
+
+
+		void EnqueueInclusiveScanKernels(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;
+		void EnqueuePrepareStaticParticlesHashMapKernel(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;
+		void EnqueueReorderStaticParticlesAndFinishHashMapKernel(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;
+		void EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;
+		void EnqueueReorderDynamicParticlesAndFinishHashMapKernel(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;
+		void EnqueueFillDynamicParticleMapAndFinishHashMapKernel(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;
+		void EnqueueUpdateParticlesPressureKernel(cl_mem inputParticles, cl_mem outputParticles, cl_mem staticParticles, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent) const;
+		void EnqueueUpdateParticlesDynamicsKernel(cl_mem inputParticles, cl_mem outputParticles, cl_mem staticParticles, float deltaTime, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent) const;
 
 		//Call this function to retrieve buffer values and break. Will work evend if DEBUG_BUFFERS_GPU isn't defined
 		void InspectStaticBuffers(cl_mem particles);

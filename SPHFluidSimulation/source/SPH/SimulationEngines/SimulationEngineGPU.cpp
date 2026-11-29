@@ -2,11 +2,14 @@
 #include "SPH/Core/SceneBlueprint.h"
 #include "SPH/Core/ParticleBufferManager.h"
 #include "SPH/SimulationEngines/SimulationEngineGPU.h"
+
+#include "MeshProcessor.h"
+#include "SPH/kernels/SPHFunctions.h"
 #include "SPH/OpenCL/OpenCLDebug.h"
 #include "SPH/OpenCL/PerformanceProfile.h"
 #include "SPH/OpenCL/EventWaitArray.h"
 
-#define DEBUG_BUFFERS_GPU
+//#define DEBUG_BUFFERS_GPU
 
 namespace SPH
 {
@@ -15,6 +18,10 @@ namespace SPH
 		Vec4f p1;
 		Vec4f p2;
 		Vec4f p3;
+
+		Vec3f GetPoint1() const { return p1.xyz(); }
+		Vec3f GetPoint2() const { return p2.xyz(); }
+		Vec3f GetPoint3() const { return p3.xyz(); }
 	};
 	static Array<OpenCLTriangle> GetOpenCLTriangles(const Graphics::BasicIndexedMesh& mesh)
 	{
@@ -29,9 +36,45 @@ namespace SPH
 		return out;
 	}
 
-	SimulationEngineGPU::SimulationEngineGPU(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue) :
-		clContext(clContext), clDevice(clDevice), clCommandQueue(clCommandQueue), kernels(clContext, clDevice)
+	template<typename T>
+	using TransformToKernelArgType = Conditional<
+		std::is_pointer_v<T>,
+		cl_mem,
+		T
+	>;
+
+	template<typename Function>
+	struct KernelArgSetter;
+
+	template<typename ... Args>
+	struct KernelArgSetter<void(*)(Args...)>
 	{
+		static void SetArgs(cl_kernel kernel, TransformToKernelArgType<Args> ... args)
+		{
+			Tuple<TransformToKernelArgType<Args>&...> ref{ args... };
+
+			TypeGroup<TransformToKernelArgType<Args>...>::ForEach([&]<typename T, uintMem index>() -> bool
+			{
+				uintMem typeNameSize = 0;
+				clGetKernelArgInfo(kernel, index, CL_KERNEL_ARG_TYPE_NAME, 0, nullptr, &typeNameSize);
+				String typeName{ typeNameSize };
+				clGetKernelArgInfo(kernel, index, CL_KERNEL_ARG_TYPE_NAME, typeName.Count(), typeName.Ptr(), &typeNameSize);
+
+				cl_int ret = clSetKernelArg(kernel, index, sizeof(T), &ref.GetValueByIndex<index>());
+				if (ret != 0)
+				{
+					BLAZE_LOG_DEBUG("Error happened for argument at place {}", index + 1);
+					PrintOpenCLError(ret); 
+					return false;
+				}
+				return true;
+			});
+		}
+	};
+
+	bool SimulationEngineGPU::CheckKernelFeatures()
+	{
+		cl_int ret{ };
 		uint deviceMajorVersion, deviceMinorVersion;
 		GetDeviceVersion(clDevice, deviceMajorVersion, deviceMinorVersion);
 
@@ -41,9 +84,14 @@ namespace SPH
 		if (deviceMajorVersion == 3)
 		{
 			uintMem size;
-			CL_CALL(clGetDeviceInfo(clDevice, CL_DEVICE_OPENCL_C_FEATURES, 0, nullptr, &size));
+			ret = clGetDeviceInfo(clDevice, CL_DEVICE_OPENCL_C_FEATURES, 0, nullptr, &size);
+			if (CL_CHECK_RET_VALUE(ret))
+				return false;
+
 			Array<cl_name_version> features{ size / sizeof(cl_name_version) };
-			CL_CALL(clGetDeviceInfo(clDevice, CL_DEVICE_OPENCL_C_FEATURES, size, features.Ptr(), nullptr));
+			ret = clGetDeviceInfo(clDevice, CL_DEVICE_OPENCL_C_FEATURES, size, features.Ptr(), nullptr);
+			if (CL_CHECK_RET_VALUE(ret))
+				return false;
 
 			String openCLCFeaturesString;
 			for (auto& feature : features)
@@ -57,20 +105,50 @@ namespace SPH
 			//if (!featuresSet.Contains("__opencl_c_device_enqueue"))
 			//	Debug::Logger::LogError("Client", "Given OpenCL device doesn't support the \"__opencl_c_device_enqueue\" OpenCL C feature");
 		}
+		return true;
+	}
 
-		if (!CheckForExtensions(clDevice, { "cl_khr_global_int32_base_atomics" }))
+	bool SimulationEngineGPU::CheckDeviceExtensions()
+	{
+		if (!CheckExtensions(clDevice, { "cl_khr_global_int32_base_atomics" }))
+		{
 			Debug::Logger::LogError("Client", "Given OpenCL device doesn't support all needed extensions");
+			return false;
+		}
 
 		if (Graphics::OpenGL::GraphicsContext_OpenGL::IsExtensionSupported("GL_ARB_cl_event"))
 			Debug::Logger::LogInfo("Client", "GL_ARB_cl_event extension supported. The application implementation could be made better to use this extension. This is just informative");
 		else
 			Debug::Logger::LogInfo("Client", "GL_ARB_cl_event extension not supported. Even if it was supported it isn't implemented in the application. This is just informative");
 
+		return true;
+	}
+
+	bool SimulationEngineGPU::CheckCommandQueueProperties()
+	{
 		cl_command_queue_properties commandQueueProperties;
 		clGetCommandQueueInfo(clCommandQueue, CL_QUEUE_PROPERTIES, sizeof(commandQueueProperties), &commandQueueProperties, nullptr);
 
 		if (!bool(commandQueueProperties | CL_QUEUE_PROFILING_ENABLE))
-			Debug::Logger::LogFatal("Library SPH", "A command queue suplied to a GPU system must have the property CL_QUEUE_PROFILING_ENABLE set");
+		{
+			Debug::Logger::LogError("Library SPH", "A command queue supplied to a GPU system must have the property CL_QUEUE_PROFILING_ENABLE set");
+			return false;
+		}
+
+		return true;
+	}
+
+	SimulationEngineGPU::SimulationEngineGPU(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue) :
+		clContext(clContext), clDevice(clDevice), clCommandQueue(clCommandQueue), kernels(clContext, clDevice, clCommandQueue)
+	{
+		if (!CheckKernelFeatures())
+			return;
+
+		if (!CheckDeviceExtensions())
+			return;
+
+		if (!CheckCommandQueueProperties())
+			return;
 	}
 	SimulationEngineGPU::~SimulationEngineGPU()
 	{
@@ -131,6 +209,66 @@ namespace SPH
 
 		initialized = false;
 	}
+
+	bool SimulationEngineGPU::InitializeParticleBehaviourParameters(SceneBlueprint& scene)
+	{
+		cl_int ret{ };
+		auto parameters = scene.GetSystemParameters();
+		parameters.ParseParameter("reorderTimeInterval", reorderTimeInterval);
+
+		particleBehaviourParameters = parameters.particleBehaviourParameters;
+		particleBehaviourParameters.smoothingKernelConstant = SmoothingKernelConstant(particleBehaviourParameters.maxInteractionDistance);
+		particleBehaviourParameters.selfDensity = particleBehaviourParameters.particleMass * SmoothingKernelD0(0, particleBehaviourParameters.maxInteractionDistance) * particleBehaviourParameters.smoothingKernelConstant;
+
+		particleBehaviourParametersBuffer = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(ParticleBehaviourParameters), &particleBehaviourParameters, &ret);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
+
+		return true;
+	}
+
+	bool SimulationEngineGPU::InitializeMesh(SceneBlueprint& scene)
+	{
+		cl_int ret{ };
+
+		const auto& mesh = scene.GetMesh();
+		auto _triangles = GetOpenCLTriangles(mesh);
+		if (_triangles.Empty())
+		{
+			triangleHashMap = NULL;
+			triangleIndices = NULL;
+			triangles = NULL;
+
+			triangleCount = 0;
+			triangleHashMapSize = 0;
+		}
+		else
+		{
+
+			MeshMetadata meshMetadata{
+				_triangles.Count(),
+				particleBehaviourParameters.maxInteractionDistance,
+				ArrayView<OpenCLTriangle>{_triangles}
+			};
+
+			triangleHashMap = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(MeshMetadata::CellData) * meshMetadata.hashMap.Count(), meshMetadata.hashMap.Ptr(), &ret);
+			if (!CL_CHECK_RET_VALUE(ret))
+				return false;
+
+			triangleIndices = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(MeshMetadata::Index) * meshMetadata.indices.Count(), meshMetadata.indices.Ptr(), &ret);
+			if (!CL_CHECK_RET_VALUE(ret))
+				return false;
+
+			triangles = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(OpenCLTriangle) * _triangles.Count(), _triangles.Ptr(), &ret);
+			if (!CL_CHECK_RET_VALUE(ret))
+				return false;
+
+			triangleHashMapSize = meshMetadata.hashMap.Count();
+			triangleCount = _triangles.Count();
+		}
+		return true;
+	}
+
 	void SimulationEngineGPU::Initialize(SceneBlueprint& scene, ParticleBufferManager& dynamicParticlesBufferManager, ParticleBufferManager& staticParticlesBufferManager)
 	{
 		Clear();
@@ -138,25 +276,18 @@ namespace SPH
 		this->dynamicParticlesBufferManager = &dynamicParticlesBufferManager;
 		this->staticParticlesBufferManager = &staticParticlesBufferManager;
 
-		auto parameters = scene.GetSystemParameters();
-		parameters.ParseParameter("reorderTimeInterval", reorderTimeInterval);
+		if (!InitializeParticleBehaviourParameters(scene)) 
+			return;
 
-		particleBehaviourParameters = parameters.particleBehaviourParameters;
-		particleBehaviourParameters.smoothingKernelConstant = SmoothingKernelConstant(particleBehaviourParameters.maxInteractionDistance);
-		particleBehaviourParameters.selfDensity = particleBehaviourParameters.particleMass * SmoothingKernelD0(0, particleBehaviourParameters.maxInteractionDistance) * particleBehaviourParameters.smoothingKernelConstant;
-		CL_CHECK_RET(particleBehaviourParametersBuffer = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(ParticleBehaviourParameters), &particleBehaviourParameters, &ret));
+		if (!InitializeStaticParticles(scene))
+			return;
 
-		InitializeStaticParticles(scene, staticParticlesBufferManager);
-		InitializeDynamicParticles(scene, dynamicParticlesBufferManager);
+		if (!InitializeDynamicParticles(scene))
+			return;
 
-		const auto& mesh = scene.GetMesh();
-		auto _triangles = GetOpenCLTriangles(mesh);
-		if (_triangles.Empty())
-			triangles = NULL;
-		else
-			CL_CHECK_RET(triangles = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(OpenCLTriangle) * _triangles.Count(), _triangles.Ptr(), &ret));
+		if (!InitializeMesh(scene)) 
+			return;
 
-		triangleCount = _triangles.Count();
 		initialized = true;
 	}
 	void SimulationEngineGPU::Update(float deltaTime, uint simulationStepCount)
@@ -174,7 +305,7 @@ namespace SPH
 
 		cl::Event staticParticlesReadStartEvent;
 		auto staticParticlesLockGuard = staticParticlesBufferManager->LockRead(&staticParticlesReadStartEvent());
-		auto staticParticles = (cl_mem)staticParticlesLockGuard.GetResource();
+		auto staticParticles = static_cast<cl_mem>(staticParticlesLockGuard.GetResource());
 
 		cl::Event updateEndEvent;
 
@@ -182,13 +313,13 @@ namespace SPH
 		{
 			cl::Event readLockAcquiredEvent;
 			auto inputParticlesLockGuard = dynamicParticlesBufferManager->LockRead(&readLockAcquiredEvent);
-			cl_mem inputParticles = (cl_mem)inputParticlesLockGuard.GetResource();
+			cl_mem inputParticles = static_cast<cl_mem>(inputParticlesLockGuard.GetResource());
 
 			dynamicParticlesBufferManager->Advance();
 
 			cl::Event writeLockAcquiredEvent;
 			auto outputParticlesLockGuard = dynamicParticlesBufferManager->LockWrite(&writeLockAcquiredEvent);
-			cl_mem outputParticles = (cl_mem)outputParticlesLockGuard.GetResource();
+			cl_mem outputParticles = static_cast<cl_mem>(outputParticlesLockGuard.GetResource());
 
 
 #ifdef DEBUG_BUFFERS_GPU
@@ -196,7 +327,7 @@ namespace SPH
 #endif
 
 			cl::Event updatePressureFinishedEvent;
-			kernels.EnqueueUpdateParticlesPressureKernel(clCommandQueue, dynamicParticlesHashMap, dynamicParticlesHashMapSize, staticParticlesHashMap, staticParticlesHashMapSize, particleMapBuffer, inputParticles, outputParticles, staticParticles, dynamicParticlesBufferManager->GetParticleCount(), staticParticlesBufferManager->GetParticleCount(), particleBehaviourParametersBuffer, EventWaitArray<3>{ readLockAcquiredEvent, writeLockAcquiredEvent, staticParticlesReadStartEvent  }, & updatePressureFinishedEvent());
+			EnqueueUpdateParticlesPressureKernel(inputParticles, outputParticles, staticParticles, EventWaitArray<3>{ readLockAcquiredEvent, writeLockAcquiredEvent, staticParticlesReadStartEvent  }, & updatePressureFinishedEvent());
 			staticParticlesReadStartEvent = cl::Event();
 			readLockAcquiredEvent = cl::Event();
 			writeLockAcquiredEvent = cl::Event();
@@ -204,7 +335,7 @@ namespace SPH
 			performanceProfiles[i].AddPendingMeasurement("Update particle pressure kernel", updatePressureFinishedEvent());
 
 			cl::Event updateDynamicsFinishedEvent;
-			kernels.EnqueueUpdateParticlesDynamicsKernel(clCommandQueue, dynamicParticlesHashMap, dynamicParticlesHashMapSize, staticParticlesHashMap, staticParticlesHashMapSize, particleMapBuffer, inputParticles, outputParticles, staticParticles, dynamicParticlesBufferManager->GetParticleCount(), staticParticlesBufferManager->GetParticleCount(), particleBehaviourParametersBuffer, deltaTime, triangleCount, triangles, { &updatePressureFinishedEvent(), 1 }, &updateDynamicsFinishedEvent());
+			EnqueueUpdateParticlesDynamicsKernel(inputParticles, outputParticles, staticParticles, deltaTime, { &updatePressureFinishedEvent(), 1 }, &updateDynamicsFinishedEvent());
 			updatePressureFinishedEvent = cl::Event();
 
 			performanceProfiles[i].AddPendingMeasurement("Update particle dynamics kernel", updateDynamicsFinishedEvent());
@@ -223,7 +354,7 @@ namespace SPH
 			performanceProfiles[i].AddPendingMeasurement("Clear hash map", clearHashMapFinishedEvent());
 
 			cl::Event incrementHashMapEventFinished;
-			kernels.EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(clCommandQueue, dynamicParticlesHashMap, dynamicParticlesHashMapSize, outputParticles, dynamicParticlesBufferManager->GetParticleCount(), particleBehaviourParameters.maxInteractionDistance, { &clearHashMapFinishedEvent(), 1 }, &incrementHashMapEventFinished());
+			kernels.EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(dynamicParticlesHashMap, dynamicParticlesHashMapSize, outputParticles, dynamicParticlesBufferManager->GetParticleCount(), particleBehaviourParameters.maxInteractionDistance, { &clearHashMapFinishedEvent(), 1 }, &incrementHashMapEventFinished());
 			clearHashMapFinishedEvent = cl::Event();
 
 			performanceProfiles[i].AddPendingMeasurement("Increment hash map kernel", incrementHashMapEventFinished());
@@ -236,7 +367,7 @@ namespace SPH
 #endif
 
 			cl::Event partialSumFinishedEvent;
-			kernels.EnqueueInclusiveScanKernels(clCommandQueue, dynamicParticlesHashMap, dynamicParticlesHashMapSize, dynamicParticlesHashMapGroupSize, { &incrementHashMapEventFinished(), 1 }, &partialSumFinishedEvent());
+			kernels.EnqueueInclusiveScanKernels(dynamicParticlesHashMap, dynamicParticlesHashMapSize, dynamicParticlesHashMapGroupSize, { &incrementHashMapEventFinished(), 1 }, &partialSumFinishedEvent());
 			incrementHashMapEventFinished = cl::Event();
 
 #ifdef DEBUG_BUFFERS_GPU
@@ -254,9 +385,9 @@ namespace SPH
 				cl::Event startIntermediateEvent;
 				auto intermediateParticlesLockGuard = dynamicParticlesBufferManager->LockWrite(&startIntermediateEvent());
 				auto intermediateParticles = (cl_mem)intermediateParticlesLockGuard.GetResource();
-
+				
 				EventWaitArray<2> computeParticleMapWaitEvents{ startIntermediateEvent, partialSumFinishedEvent };
-				kernels.EnqueueReorderDynamicParticlesAndFinishHashMapKernel(clCommandQueue, particleMapBuffer, dynamicParticlesHashMap, outputParticles, intermediateParticles, dynamicParticlesBufferManager->GetParticleCount(), computeParticleMapWaitEvents, &computeParticleMapFinishedEvent());
+				kernels.EnqueueReorderDynamicParticlesAndFinishHashMapKernel(particleMapBuffer, dynamicParticlesHashMap, outputParticles, intermediateParticles, dynamicParticlesBufferManager->GetParticleCount(), computeParticleMapWaitEvents, &computeParticleMapFinishedEvent());
 				computeParticleMapWaitEvents.Release();
 
 				outputParticlesLockGuard.Unlock({ (void**)&computeParticleMapFinishedEvent(), 1 });
@@ -266,7 +397,7 @@ namespace SPH
 			}
 			else
 			{
-				kernels.EnqueueFillDynamicParticleMapAndFinishHashMapKernel(clCommandQueue, particleMapBuffer, dynamicParticlesHashMap, outputParticles, dynamicParticlesBufferManager->GetParticleCount(), { &partialSumFinishedEvent(), 1 }, &computeParticleMapFinishedEvent());
+				kernels.EnqueueFillDynamicParticleMapAndFinishHashMapKernel(particleMapBuffer, dynamicParticlesHashMap, outputParticles, dynamicParticlesBufferManager->GetParticleCount(), { &partialSumFinishedEvent(), 1 }, &computeParticleMapFinishedEvent());
 			}
 			partialSumFinishedEvent = cl::Event();
 
@@ -291,20 +422,10 @@ namespace SPH
 
 		simulationTime += deltaTime * simulationStepCount;		
 	}
-	void SimulationEngineGPU::InitializeStaticParticles(SceneBlueprint& scene, ParticleBufferManager& staticParticlesBufferManager)
+
+	bool SimulationEngineGPU::AllocateStaticParticlesHashMap(uintMem staticParticlesCount)
 	{
-		uintMem staticParticlesCount = 0;
-		cl::Buffer tempStaticParticles;
-
-		Array<StaticParticle> staticParticles;
-		scene.GenerateLayerParticles("static", staticParticles);
-
-		if (staticParticles.Empty())
-			return;
-
-		CL_CHECK_RET(tempStaticParticles = clCreateBuffer(clContext, CL_MEM_USE_HOST_PTR, staticParticles.Count() * sizeof(StaticParticle), staticParticles.Ptr(), &ret));
-
-		staticParticlesCount = staticParticles.Count();
+		cl_int ret { };
 
 		staticParticlesHashMapSize = staticParticlesCount;
 		kernels.DetermineHashGroupSize(staticParticlesHashMapSize, staticParticlesHashMapGroupSize, staticParticlesHashMapSize);
@@ -314,96 +435,187 @@ namespace SPH
 		debugStaticHashMapArray.Resize(staticParticlesHashMapSize + 1);
 #endif
 
-		CL_CHECK_RET(staticParticlesHashMap = clCreateBuffer(clContext, CL_MEM_READ_WRITE, sizeof(uint32) * (staticParticlesHashMapSize + 1), nullptr, &ret))
-		staticParticlesBufferManager.Allocate(sizeof(StaticParticle), staticParticlesCount, nullptr, 1);
+		uintMem staticParticleHashMapBufferSize = (staticParticlesHashMapSize + 1);
+		staticParticlesHashMap = clCreateBuffer(clContext, CL_MEM_READ_WRITE, sizeof(uint32) * staticParticleHashMapBufferSize, nullptr, &ret);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
 
+		return true;
+	}
+
+	bool SimulationEngineGPU::InitializeStaticParticlesHashMap(cl_mem staticParticles, uintMem staticParticleCount, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent)
+	{
+		cl_int ret{ };
 		uint32 pattern0 = 0;
-		uint32 patternCount = staticParticlesCount;
+		uint32 patternCount = staticParticleCount;
 
 		cl::Event fillHashMapFinishedEvent1;
-		CL_CALL(clEnqueueFillBuffer(clCommandQueue, staticParticlesHashMap, &pattern0, sizeof(uint32), 0, staticParticlesHashMapSize * sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent1()));
+		ret = clEnqueueFillBuffer(
+			clCommandQueue, staticParticlesHashMap, 
+			&pattern0, sizeof(uint32), 0, staticParticlesHashMapSize * sizeof(uint32), 
+			waitEvents.Count(), waitEvents.Ptr(), &fillHashMapFinishedEvent1()
+			);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
 
 		cl::Event fillHashMapFinishedEvent2;
-		CL_CALL(clEnqueueFillBuffer(clCommandQueue, staticParticlesHashMap, &patternCount, sizeof(uint32), staticParticlesHashMapSize * sizeof(uint32), sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent2()));
-
+		ret = clEnqueueFillBuffer(
+			clCommandQueue, staticParticlesHashMap, 
+			&patternCount, sizeof(uint32), staticParticlesHashMapSize * sizeof(uint32), sizeof(uint32), 
+			waitEvents.Count(), waitEvents.Ptr(), &fillHashMapFinishedEvent2()
+			);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
 
 		cl::Event prepareHashMapFinishedEvent;
-		EventWaitArray<2> prepareHahsMapWaitEvents{ fillHashMapFinishedEvent1, fillHashMapFinishedEvent2 };
-		kernels.EnqueuePrepareStaticParticlesHashMapKernel(clCommandQueue, staticParticlesHashMap, staticParticlesHashMapSize, tempStaticParticles(), staticParticlesCount, particleBehaviourParameters.maxInteractionDistance, prepareHahsMapWaitEvents, &prepareHashMapFinishedEvent());
+		EventWaitArray<2> prepareHashMapWaitEvents{ fillHashMapFinishedEvent1, fillHashMapFinishedEvent2 };
+		kernels.EnqueuePrepareStaticParticlesHashMapKernel(staticParticlesHashMap, staticParticlesHashMapSize, staticParticles, staticParticleCount, particleBehaviourParameters.maxInteractionDistance, prepareHashMapWaitEvents, &prepareHashMapFinishedEvent());
 
-
-		cl::Event scanFinishedEvent;
 		EventWaitArray<1> scanWaitEvents{ prepareHashMapFinishedEvent };
-		kernels.EnqueueInclusiveScanKernels(clCommandQueue, staticParticlesHashMap, staticParticlesHashMapSize, staticParticlesHashMapGroupSize, scanWaitEvents, &scanFinishedEvent());
+		kernels.EnqueueInclusiveScanKernels(staticParticlesHashMap, staticParticlesHashMapSize, staticParticlesHashMapGroupSize, scanWaitEvents, finishedEvent);
+
+		return true;
+	}
+
+	bool SimulationEngineGPU::LoadStaticParticlesToGPUMemory(SceneBlueprint& scene, uintMem& staticParticlesCount, cl_mem* tempStaticParticles)
+	{
+		cl_int ret;
+
+		*tempStaticParticles = nullptr;
+		staticParticlesCount = 0;
+
+		Array<StaticParticle> staticParticles;
+		scene.GenerateLayerParticles("static", staticParticles);
+
+		if (staticParticles.Empty())
+			return true;
+
+		staticParticlesCount = staticParticles.Count();
+
+		*tempStaticParticles = clCreateBuffer(clContext, CL_MEM_USE_HOST_PTR, staticParticles.Count() * sizeof(StaticParticle), staticParticles.Ptr(), &ret);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
+
+		return true;
+	}
+
+	bool SimulationEngineGPU::ReorderStaticParticlesIntoBufferManager(uintMem staticParticlesCount, cl_mem staticParticles, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent)
+	{
+		staticParticlesBufferManager->Allocate(sizeof(StaticParticle), staticParticlesCount, nullptr, 1);
 
 		cl::Event lockAcquiredEvent;
-		ResourceLockGuard finalStaticParticlesLockGuard = staticParticlesBufferManager.LockWrite(&lockAcquiredEvent());
+		ResourceLockGuard finalStaticParticlesLockGuard = staticParticlesBufferManager->LockWrite(&lockAcquiredEvent());
 		cl_mem finalStaticParticles = (cl_mem)finalStaticParticlesLockGuard.GetResource();
 
-		cl::Event reorderFinishedEvent;
-		EventWaitArray<2> reorderWaitEvents{ lockAcquiredEvent, scanFinishedEvent };
-		kernels.EnqueueReorderStaticParticlesAndFinishHashMapKernel(clCommandQueue, staticParticlesHashMap, staticParticlesHashMapSize, tempStaticParticles(), finalStaticParticles, staticParticlesCount, particleBehaviourParameters.maxInteractionDistance, reorderWaitEvents, &reorderFinishedEvent());
+		Array<cl_event> reorderWaitEvents{ waitEvents };
+		reorderWaitEvents.AddBack(lockAcquiredEvent());
+
+		kernels.EnqueueReorderStaticParticlesAndFinishHashMapKernel(staticParticlesHashMap, staticParticlesHashMapSize, staticParticles, finalStaticParticles, staticParticlesCount, particleBehaviourParameters.maxInteractionDistance, reorderWaitEvents, finishedEvent);
 
 #ifdef DEBUG_BUFFERS_GPU
 		DebugStaticParticles(clCommandQueue, debugStaticParticlesArray, finalStaticParticles, staticParticlesHashMapSize, particleBehaviourParameters.maxInteractionDistance);
 		DebugStaticParticleHashAndParticleMap(clCommandQueue, debugStaticParticlesArray, debugStaticHashMapArray, finalStaticParticles, staticParticlesHashMap, particleBehaviourParameters.maxInteractionDistance);
 #endif
-		finalStaticParticlesLockGuard.Unlock({ reorderFinishedEvent() });
+		finalStaticParticlesLockGuard.Unlock({ *finishedEvent });
+
+		return true;
+	}
+
+	bool SimulationEngineGPU::InitializeStaticParticles(SceneBlueprint& scene)
+	{
+		uintMem staticParticlesCount = 0;
+		cl::Buffer staticParticles;
+
+		if (!LoadStaticParticlesToGPUMemory(scene, staticParticlesCount, &staticParticles())) 
+			return false;
+
+		//Early return if no static particles
+		if (staticParticlesCount == 0)
+			return true;
+
+		if (!AllocateStaticParticlesHashMap(staticParticlesCount))
+			return false;
+
+		cl::Event scanFinishedEvent;
+		InitializeStaticParticlesHashMap(staticParticles(), staticParticlesCount, { }, &scanFinishedEvent());
+
+		cl::Event reorderFinishedEvent;
+		ReorderStaticParticlesIntoBufferManager(staticParticlesCount, staticParticles(), { scanFinishedEvent() }, &reorderFinishedEvent());
 
 		//We have to wait so that 'staticParticles' memory doesn't get freed
-		reorderFinishedEvent.wait();
+		cl_int ret = reorderFinishedEvent.wait();
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
+
+		return true;
 	}
-	void SimulationEngineGPU::InitializeDynamicParticles(SceneBlueprint& scene, ParticleBufferManager& dynamicParticlesBufferManager)
+
+	bool SimulationEngineGPU::LoadDynamicParticlesInfoBufferManager(SceneBlueprint& scene, uintMem& dynamicParticlesCount)
 	{
-		uintMem dynamicParticlesCount = 0;
+		Array<DynamicParticle> dynamicParticles;
+		scene.GenerateLayerParticles("dynamic", dynamicParticles);
 
-		{
-			Array<DynamicParticle> dynamicParticles;
-			scene.GenerateLayerParticles("dynamic", dynamicParticles);
+		if (dynamicParticles.Empty())
+			return true;
 
-			if (dynamicParticles.Empty())
-				return;
+		dynamicParticlesBufferManager->Allocate(sizeof(DynamicParticle), dynamicParticles.Count(), dynamicParticles.Ptr(), 3);
+		dynamicParticlesCount = dynamicParticles.Count();
 
-			dynamicParticlesBufferManager.Allocate(sizeof(DynamicParticle), dynamicParticles.Count(), dynamicParticles.Ptr(), 3);
-			dynamicParticlesCount = dynamicParticles.Count();
-		}
+		return true;
+	}
+
+	bool SimulationEngineGPU::AllocateDynamicParticlesHashMap(uintMem dynamicParticlesCount)
+	{
+		cl_int ret;
 
 		dynamicParticlesHashMapSize = dynamicParticlesCount * 2;
 		kernels.DetermineHashGroupSize(dynamicParticlesHashMapSize, dynamicParticlesHashMapGroupSize, dynamicParticlesHashMapSize);
 
-		CL_CHECK_RET(dynamicParticlesHashMap = clCreateBuffer(clContext, CL_MEM_READ_WRITE, sizeof(uint32) * (dynamicParticlesHashMapSize + 1), nullptr, &ret));
-		CL_CHECK_RET(particleMapBuffer = clCreateBuffer(clContext, CL_MEM_READ_WRITE, sizeof(uint32) * dynamicParticlesCount, nullptr, &ret));
+		dynamicParticlesHashMap = clCreateBuffer(clContext, CL_MEM_READ_WRITE, sizeof(uint32) * (dynamicParticlesHashMapSize + 1), nullptr, &ret);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
 
+		return true;
+	}
+
+	bool SimulationEngineGPU::InitializeDynamicParticlesHashMap(cl_mem dynamicParticles, uintMem dynamicParticlesCount, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent)
+	{
+		cl_int ret;
 		uint32 pattern0 = 0;
 		uint32 patternCount = dynamicParticlesCount;
 
 		cl::Event fillHashMapFinishedEvent1;
-		CL_CALL(clEnqueueFillBuffer(clCommandQueue, dynamicParticlesHashMap, &pattern0, sizeof(uint32), 0, dynamicParticlesHashMapSize * sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent1()));
+		ret = clEnqueueFillBuffer(clCommandQueue, dynamicParticlesHashMap, &pattern0, sizeof(uint32), 0, dynamicParticlesHashMapSize * sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent1());
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
 
 		cl::Event fillHashMapFinishedEvent2;
-		CL_CALL(clEnqueueFillBuffer(clCommandQueue, dynamicParticlesHashMap, &patternCount, sizeof(uint32), dynamicParticlesHashMapSize * sizeof(uint32), sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent2()));
-
-		cl::Event initialDynamicParticlesLockAcquiredEvent;
-		ResourceLockGuard initialDynamicParticlesLockGuard = dynamicParticlesBufferManager.LockWrite(&initialDynamicParticlesLockAcquiredEvent());
-		cl_mem initialDynamicParticles = (cl_mem)initialDynamicParticlesLockGuard.GetResource();
+		ret = clEnqueueFillBuffer(clCommandQueue, dynamicParticlesHashMap, &patternCount, sizeof(uint32), dynamicParticlesHashMapSize * sizeof(uint32), sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent2());
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
 
 		cl::Event prepareHashMapFinishedEvent;
-		EventWaitArray<3> prepareHahsMapWaitEvents{ fillHashMapFinishedEvent1, fillHashMapFinishedEvent2, initialDynamicParticlesLockAcquiredEvent };
-		kernels.EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(clCommandQueue, dynamicParticlesHashMap, dynamicParticlesHashMapSize, initialDynamicParticles, dynamicParticlesCount, particleBehaviourParameters.maxInteractionDistance, prepareHahsMapWaitEvents, &prepareHashMapFinishedEvent());
+		Array<cl_event> prepareHashMapWaitEvents = waitEvents;
+		prepareHashMapWaitEvents.Append(ArrayView<cl_event>{ fillHashMapFinishedEvent1(), fillHashMapFinishedEvent2() });
 
-		cl::Event scanFinishedEvent;
+		kernels.EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(dynamicParticlesHashMap, dynamicParticlesHashMapSize, dynamicParticles, dynamicParticlesCount, particleBehaviourParameters.maxInteractionDistance, prepareHashMapWaitEvents, &prepareHashMapFinishedEvent());
+
 		EventWaitArray<1> scanWaitEvents{ prepareHashMapFinishedEvent };
-		kernels.EnqueueInclusiveScanKernels(clCommandQueue, dynamicParticlesHashMap, dynamicParticlesHashMapSize, dynamicParticlesHashMapGroupSize, scanWaitEvents, &scanFinishedEvent());
+		kernels.EnqueueInclusiveScanKernels(dynamicParticlesHashMap, dynamicParticlesHashMapSize, dynamicParticlesHashMapGroupSize, scanWaitEvents, finishedEvent);
 
-		dynamicParticlesBufferManager.Advance();
+		return true;
+	}
 
+	bool SimulationEngineGPU::ReorderDynamicParticlesIntoBufferManager(cl_mem dynamicParticles, uintMem dynamicParticlesCount, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent)
+	{
 		cl::Event finalDynamicParticlesLockAcquiredEvent;
-		ResourceLockGuard finalDynamicParticlesLockGuard = dynamicParticlesBufferManager.LockWrite(&finalDynamicParticlesLockAcquiredEvent());
-		cl_mem finalDynamicParticles = (cl_mem)finalDynamicParticlesLockGuard.GetResource();
+		ResourceLockGuard finalDynamicParticlesLockGuard = dynamicParticlesBufferManager->LockWrite(&finalDynamicParticlesLockAcquiredEvent());
+		cl_mem finalDynamicParticles = static_cast<cl_mem>(finalDynamicParticlesLockGuard.GetResource());
 
-		cl::Event reorderFinishedEvent;
-		EventWaitArray<2> reorderWaitEvents{ finalDynamicParticlesLockAcquiredEvent, scanFinishedEvent };
-		kernels.EnqueueReorderDynamicParticlesAndFinishHashMapKernel(clCommandQueue, particleMapBuffer, dynamicParticlesHashMap, initialDynamicParticles, finalDynamicParticles, dynamicParticlesCount, reorderWaitEvents, &reorderFinishedEvent());
+		Array<cl_event> reorderWaitEvents = waitEvents;
+		if (finalDynamicParticlesLockAcquiredEvent() != nullptr)
+			reorderWaitEvents.Append(ArrayView<cl_event>{ finalDynamicParticlesLockAcquiredEvent() });
+		kernels.EnqueueReorderDynamicParticlesAndFinishHashMapKernel(particleMapBuffer, dynamicParticlesHashMap, dynamicParticles, finalDynamicParticles, dynamicParticlesCount, reorderWaitEvents, finishedEvent);
 
 
 #ifdef DEBUG_BUFFERS_GPU
@@ -415,8 +627,94 @@ namespace SPH
 		DebugDynamicParticleHashAndParticleMap(clCommandQueue, debugParticlesArray, debugHashMapArray, debugParticleMapArray, finalDynamicParticles, dynamicParticlesHashMap, particleMapBuffer);
 #endif
 
-		initialDynamicParticlesLockGuard.Unlock({ (void**)&reorderFinishedEvent(), 1 });
-		finalDynamicParticlesLockGuard.Unlock({ (void**)&reorderFinishedEvent(), 1 });
+		finalDynamicParticlesLockGuard.Unlock({ (void**)finishedEvent, 1 });
+
+		return true;
+	}
+
+	bool SimulationEngineGPU::AllocateParticleMap(uintMem dynamicParticlesCount)
+	{
+		cl_int ret;
+		particleMapBuffer = clCreateBuffer(clContext, CL_MEM_READ_WRITE, sizeof(uint32) * dynamicParticlesCount, nullptr, &ret);
+		if (!CL_CHECK_RET_VALUE(ret))
+			return false;
+
+		return true;
+	}
+
+	bool SimulationEngineGPU::InitializeDynamicParticles(SceneBlueprint& scene)
+	{
+		cl_int ret{};
+		uintMem dynamicParticlesCount = 0;
+
+		if (!LoadDynamicParticlesInfoBufferManager(scene, dynamicParticlesCount)) 
+			return false;
+
+		if (!AllocateDynamicParticlesHashMap(dynamicParticlesCount)) 
+			return false;
+
+		cl::Event dynamicParticlesLockAcquiredEvent;
+		ResourceLockGuard dynamicParticlesLockGuard = dynamicParticlesBufferManager->LockWrite(&dynamicParticlesLockAcquiredEvent());
+		cl_mem dynamicParticles = static_cast<cl_mem>(dynamicParticlesLockGuard.GetResource());
+
+		EventWaitArray<1> initializeDynamicParticlesHashMapWaitEvents{ dynamicParticlesLockAcquiredEvent };
+		cl::Event scanFinishedEvent;
+		if (!InitializeDynamicParticlesHashMap(dynamicParticles, dynamicParticlesCount, initializeDynamicParticlesHashMapWaitEvents, & scanFinishedEvent()))
+			return false;
+
+		if (!AllocateParticleMap(dynamicParticlesCount)) 
+			return false;
+
+		dynamicParticlesBufferManager->Advance();
+
+		cl::Event reorderFinishedEvent;
+		if (!ReorderDynamicParticlesIntoBufferManager(dynamicParticles, dynamicParticlesCount, { scanFinishedEvent() }, &reorderFinishedEvent()))
+			return false;
+
+		dynamicParticlesLockGuard.Unlock({ (void**)&reorderFinishedEvent(), 1 });
+
+		return true;
+	}
+	void SimulationEngineGPU::EnqueueUpdateParticlesPressureKernel(cl_mem inputParticles, cl_mem outputParticles, cl_mem staticParticles, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent) const
+	{
+		KernelArgSetter<decltype(&Details::UpdateParticlePressure)>::SetArgs(kernels.updateParticlesPressureKernel,
+			{ },
+			dynamicParticlesBufferManager->GetParticleCount(),
+			dynamicParticlesHashMapSize,
+			staticParticlesBufferManager->GetParticleCount(),
+			staticParticlesHashMapSize,
+			inputParticles,
+			outputParticles,
+			dynamicParticlesHashMap,
+			particleMapBuffer,
+			staticParticles,
+			staticParticlesHashMap,
+			particleBehaviourParametersBuffer
+			);
+
+		kernels.EnqueueUpdateParticlesPressureKernel(dynamicParticlesBufferManager->GetParticleCount(), waitEvents, finishedEvent);
+	}
+	void SimulationEngineGPU::EnqueueUpdateParticlesDynamicsKernel(cl_mem inputParticles, cl_mem outputParticles, cl_mem staticParticles, float deltaTime, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent) const
+	{
+		KernelArgSetter<decltype(&Details::UpdateParticleDynamics)>::SetArgs(kernels.updateParticlesDynamicsKernel, 
+			{ },
+			dynamicParticlesBufferManager->GetParticleCount(),
+			dynamicParticlesHashMapSize,
+			staticParticlesBufferManager->GetParticleCount(),
+			staticParticlesHashMapSize,
+			inputParticles,
+			outputParticles,
+			dynamicParticlesHashMap,
+			particleMapBuffer,
+			staticParticles,
+			staticParticlesHashMap,
+			deltaTime,
+			particleBehaviourParametersBuffer,
+			triangleCount,
+			triangles
+			);
+
+		kernels.EnqueueUpdateParticlesDynamicsKernel(dynamicParticlesBufferManager->GetParticleCount(), waitEvents, finishedEvent);
 	}
 	void SimulationEngineGPU::InspectStaticBuffers(cl_mem particles)
 	{
@@ -429,32 +727,38 @@ namespace SPH
 
 		__debugbreak();
 	}
-#ifdef DEBUG_BUFFERS_GPU
 	void SimulationEngineGPU::DebugStaticParticles(cl_command_queue clCommandQueue, Array<StaticParticle>& tempBuffer, cl_mem particles, uintMem hashMapSize, float maxInteractionDistance)
 	{
+#ifdef DEBUG_BUFFERS_GPU
 		CL_CALL(clFinish(clCommandQueue));
 		CL_CALL(clEnqueueReadBuffer(clCommandQueue, particles, CL_TRUE, 0, tempBuffer.Count() * sizeof(StaticParticle), tempBuffer.Ptr(), 0, nullptr, nullptr))
 
 		SimulationEngine::DebugParticles<StaticParticle>(tempBuffer, maxInteractionDistance, hashMapSize);
+#endif
 	}
 	void SimulationEngineGPU::DebugDynamicParticles(cl_command_queue clCommandQueue, Array<DynamicParticle>& tempBuffer, cl_mem particles, uintMem hashMapSize, float maxInteractionDistance)
 	{
+#ifdef DEBUG_BUFFERS_GPU
 		CL_CALL(clFinish(clCommandQueue));
 		CL_CALL(clEnqueueReadBuffer(clCommandQueue, particles, CL_TRUE, 0, tempBuffer.Count() * sizeof(DynamicParticle), tempBuffer.Ptr(), 0, nullptr, nullptr))
 
 		SimulationEngine::DebugParticles<DynamicParticle>(tempBuffer, maxInteractionDistance, hashMapSize);
+#endif
 	}
 	void SimulationEngineGPU::DebugStaticParticleHashAndParticleMap(cl_command_queue clCommandQueue, Array<StaticParticle>& tempParticles, Array<uint32>& tempHashMap, cl_mem particles, cl_mem hashMap, float maxInteractionDistance)
 	{
+#ifdef DEBUG_BUFFERS_GPU
 		CL_CALL(clFinish(clCommandQueue));
 		CL_CALL(clEnqueueReadBuffer(clCommandQueue, hashMap, CL_FALSE, 0, sizeof(uint32) * tempHashMap.Count(), tempHashMap.Ptr(), 0, nullptr, nullptr));
 		CL_CALL(clEnqueueReadBuffer(clCommandQueue, particles, CL_FALSE, 0, sizeof(StaticParticle) * tempParticles.Count(), tempParticles.Ptr(), 0, nullptr, nullptr));
 		CL_CALL(clFinish(clCommandQueue));
 
 		SimulationEngine::DebugHashAndParticleMap<uint32>(tempParticles, tempHashMap, maxInteractionDistance);
+#endif
 	}
 	void SimulationEngineGPU::DebugDynamicParticleHashAndParticleMap(cl_command_queue clCommandQueue, Array<DynamicParticle>& tempParticles, Array<uint32>& tempHashMap, Array<uint32>& tempParticleMap, cl_mem particles, cl_mem hashMap, cl_mem particleMap)
 	{
+#ifdef DEBUG_BUFFERS_GPU
 		CL_CALL(clFinish(clCommandQueue));
 		CL_CALL(clEnqueueReadBuffer(clCommandQueue, hashMap, CL_FALSE, 0, sizeof(uint32) * tempHashMap.Count(), tempHashMap.Ptr(), 0, nullptr, nullptr));
 		CL_CALL(clEnqueueReadBuffer(clCommandQueue, particleMap, CL_FALSE, 0, sizeof(uint32) * tempParticleMap.Count(), tempParticleMap.Ptr(), 0, nullptr, nullptr));
@@ -462,19 +766,6 @@ namespace SPH
 		CL_CALL(clFinish(clCommandQueue));
 
 		SimulationEngine::DebugHashAndParticleMap<uint32>(tempParticles, tempHashMap, tempParticleMap);
-	}
-#else
-	void SimulationEngineGPU::DebugStaticParticles(cl_command_queue clCommandQueue, Array<StaticParticle>& tempBuffer, cl_mem particles, uintMem hashMapSize, float maxInteractionDistance)
-	{
-	}
-	void SimulationEngineGPU::DebugDynamicParticles(cl_command_queue clCommandQueue, Array<DynamicParticle>& tempBuffer, cl_mem particles, uintMem hashMapSize, float maxInteractionDistance)
-	{
-	}
-	void SimulationEngineGPU::DebugStaticParticleHashAndParticleMap(cl_command_queue clCommandQueue, Array<StaticParticle> tempParticles, Array<uint32> tempHashMap, cl_mem particles, cl_mem hashMap, float maxInteractionDistance)
-	{
-	}
-	void SimulationEngineGPU::DebugDynamicParticleHashAndParticleMap(cl_command_queue clCommandQueue, Array<DynamicParticle> tempParticles, Array<uint32> tempHashMap, Array<uint32> tempParticleMap, cl_mem particles, cl_mem hashMap, cl_mem particleMap)
-	{
-	}
 #endif
+	}
 }

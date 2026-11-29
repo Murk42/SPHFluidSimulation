@@ -2,17 +2,20 @@
 #include "SimVisUI.h"
 #include "SimulationVisualisationScene.h"
 
-SimVisUI::SimVisUI(ResourceManager& resourceManager, SimulationVisualizationScene& scene)
-	: Screen(resourceManager), scene(scene)
+SimVisUI::SimVisUI(UI::Engine& engine, SimulationVisualizationScene& scene)
+	: Screen(engine), cameraMouseFocusNode(*this), scene(scene)
 {
-	titleText.SetParent(this);
-	titleText.SetTransform({ .pos = Vec2f(0, -5), .parentPivot = Vec2f(0.5f, 1.0f), .pivot = Vec2f(0.5f, 1.0f), });
-	titleText.SetText("Simulation visualization");
-	titleText.SetTextStyle({ .fontName = "default", .fontHeight = 32 });	
+	textStyle32 = "default32";
+	textStyle16 = "default16";
+	textStyle12 = "default12";
+	controlsTextStyle12 = "controls12";
 
-	controlsInfoText.SetParent(this);
-	controlsInfoText.SetTransform({ .pos = Vec2f(2, 2), .parentPivot = Vec2f(0, 0), .pivot = Vec2f(0, 0), });
-	controlsInfoText.SetTextStyle({ .fontName = "default", .fontHeight = 12, .color = 0xf5f5f580 });
+	titleText.SetTransform({ .position = Vec2f(0, -5), .parentPivot = Vec2f(0.5f, 1.0f), .pivot = Vec2f(0.5f, 1.0f), });
+	titleText.SetText("Simulation visualization");
+	titleText.SetTextStyleID(textStyle32);
+
+	controlsInfoText.SetTransform({ .position = Vec2f(2, 2), .parentPivot = Vec2f(0, 0), .pivot = Vec2f(0, 0), });
+	controlsInfoText.SetTextStyleID(controlsTextStyle12);
 	controlsInfoText.SetText(
 		"T - change simulation engines\n"
 		"I - toggle imaging mode\n"
@@ -26,16 +29,11 @@ SimVisUI::SimVisUI(ResourceManager& resourceManager, SimulationVisualizationScen
 		"Press TAB to switch scenes.\n"
 	);
 
-	simulationInfoText.SetParent(this);
-	simulationInfoText.SetTransform({ .pos = Vec2f(2, 0), .parentPivot = Vec2f(0, 0.8), .pivot = Vec2f(0, 0), });
-	simulationInfoText.SetTextStyle({ .fontName = "default", .fontHeight = 16 });
+	simulationInfoText.SetTransform({ .position = Vec2f(2, 0), .parentPivot = Vec2f(0, 0.8), .pivot = Vec2f(0, 0), });
+	simulationInfoText.SetTextStyleID(textStyle16);
 
-	runtimeInfoText.SetParent(&simulationInfoText);
-	runtimeInfoText.SetTransform({ .pos = Vec2f(2, -30), .parentPivot = Vec2f(0, 0.0), .pivot = Vec2f(0, 1), });
-	runtimeInfoText.SetTextStyle({ .fontName = "default", .fontHeight = 16 });
-
-	cameraMouseFocusNode.SetParent(this);
-	scene.cameraControls.SetAsTargetNode(&cameraMouseFocusNode);
+	runtimeInfoText.SetTransform({ .position = Vec2f(2, -30), .parentPivot = Vec2f(0, 0.0), .pivot = Vec2f(0, 1), });
+	runtimeInfoText.SetTextStyleID(textStyle16);
 }
 
 SimVisUI::~SimVisUI()

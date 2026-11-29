@@ -24,22 +24,11 @@ namespace SPH
 
 			buffer = renderData.GetGraphicsBuffer(i, bufferOffset);
 
-			va.EnableVertexAttribute(0);
-			va.SetFloatVertexAttributeFormat(0, Graphics::OpenGL::FloatVertexAttributeType::Float, 3, offsetof(DynamicParticle, position));
-			va.SetVertexAttributeBuffer(0, buffer, renderData.GetParticleSize(), bufferOffset);
-			va.SetVertexAttributeDivisor(0, 1);
-			va.EnableVertexAttribute(1);
-			va.SetFloatVertexAttributeFormat(1, Graphics::OpenGL::FloatVertexAttributeType::Float, 3, offsetof(DynamicParticle, velocity));
-			va.SetVertexAttributeBuffer(1, buffer, renderData.GetParticleSize(), bufferOffset);
-			va.SetVertexAttributeDivisor(1, 1);
-			va.EnableVertexAttribute(2);
-			va.SetFloatVertexAttributeFormat(2, Graphics::OpenGL::FloatVertexAttributeType::Float, 1, offsetof(DynamicParticle, pressure));
-			va.SetVertexAttributeBuffer(2, buffer, renderData.GetParticleSize(), bufferOffset);
-			va.SetVertexAttributeDivisor(2, 1);
-			va.EnableVertexAttribute(3);
-			va.SetFloatVertexAttributeFormat(3, Graphics::OpenGL::FloatVertexAttributeType::Uint32, 1, offsetof(DynamicParticle, hash));
-			va.SetVertexAttributeBuffer(3, buffer, renderData.GetParticleSize(), bufferOffset);
-			va.SetVertexAttributeDivisor(3, 1);
+			va.SetVertexAttribute(Graphics::VertexAttributeDescriptor{ 0, &DynamicParticle::position, 1 });
+			va.SetVertexAttribute(Graphics::VertexAttributeDescriptor{ 1, &DynamicParticle::velocity, 1 });
+			va.SetVertexAttribute(Graphics::VertexAttributeDescriptor{ 2, &DynamicParticle::pressure, 1 });
+			va.SetVertexAttribute(Graphics::VertexAttributeDescriptor{ 3, &DynamicParticle::hash, 1 });
+			va.SetBindingBuffer(0, buffer, renderData.GetParticleSize(), bufferOffset);
 		}
 	}
 	ResourceLockGuard ParticleBufferManagerRenderCache::GetVertexArray(Graphics::OpenGL::VertexArray*& VA)

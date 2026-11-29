@@ -71,12 +71,22 @@ namespace SPH
 		}
 	}
 
-	void PrintOpenCLError(uint code)
+	void PrintOpenCLError(cl_int code)
 	{
-		Debug::Logger::LogFatal("OpenCL", "OpenCL function returned \"" + opencl_errstr(code) + "\"");
+		Debug::Logger::LogError("OpenCL", "OpenCL function returned \"" + opencl_errstr(code) + "\"");
 	}
 
-	bool CheckForExtensions(cl_device_id device, const Set<String>& requiredExtensions)
+	bool CheckOpenCLError(cl_int code)
+	{
+		if (code != CL_SUCCESS)
+		{
+			PrintOpenCLError(code);
+			return false;
+		}
+		return true;
+	}
+
+	bool CheckExtensions(cl_device_id device, const Set<String>& requiredExtensions)
 	{
 		std::string extensionsSTDString = cl::Device(device).getInfo<CL_DEVICE_EXTENSIONS>();
 		StringView extensionsString{ extensionsSTDString.data(), extensionsSTDString.size() };

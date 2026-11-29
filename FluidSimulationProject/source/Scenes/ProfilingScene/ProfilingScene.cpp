@@ -3,16 +3,19 @@
 
 
 ProfilingScene::ProfilingScene(OpenCLContext& clContext, cl_command_queue clQueue, Graphics::OpenGL::RenderWindow_OpenGL& window) :
-	clContext(clContext), graphicsContext(window.GetGraphicsContext()), window(window),
+	clContext(clContext), graphicsContext(*window.GetGraphicsContext()), window(window),
 	SPHSystemGPU(clContext.context, clContext.device, clQueue),
 	SPHSystemCPU(std::thread::hardware_concurrency()),
 	GPUDynamicParticlesBufferManager(clContext.context, clContext.device, clQueue),
 	GPUStaticParticlesBufferManager(clContext.context, clContext.device, clQueue),
 	texturedRectRenderer(graphicsContext)
 {
-	fontManager->AddFontFace("default", resourceManager.LoadResource<UI::FontFace>("default", "assets/fonts/Hack-Regular.ttf", 0));
-	fontManager->CreateFontAtlas("default", { 16, 32, 64 }, antialiasedTextRenderer);
-	UISystem.SetScreen<ProfilingUI>(resourceManager, *this);
+	ResourceRef<UI::FontFace> fontFace = resourceManager.LoadResource<UI::FontFace>("assets/fonts/Hack-Regular.ttf", 0);
+	auto fontDataResolver = UIEngine.GetFontManager().AddFontFace("default", fontFace);
+	fontDataResolver->SetAtlasSizes({ 16, 32, 64 });
+
+	UIEngine.GetStyleManager().AddStyle("default28", UI::TextStyle{ fontDataResolver, 28 });
+	UIEngine.GetStyleManager().AddStyle("default20", UI::TextStyle{ fontDataResolver, 20 });
 
 	SPHSystems.AddBack(SimulationData{ SPHSystemGPU, GPUDynamicParticlesBufferManager, GPUStaticParticlesBufferManager });
 	SPHSystems.AddBack(SimulationData{ SPHSystemCPU, CPUDynamicParticlesBufferManager, CPUStaticParticlesBufferManager });	
@@ -22,7 +25,8 @@ ProfilingScene::~ProfilingScene()
 }
 void ProfilingScene::Update()
 {
-	UISystem.GetScreen()->Update();
+	UIEngine.Update();
+	UIScreen.Update();
 
 	if (profiling && !SPHSystems.Empty() && !profiles.Empty())
 	{
@@ -30,16 +34,20 @@ void ProfilingScene::Update()
 
 		++currentUpdate;
 
-		static_cast<ProfilingUI*>(UISystem.GetScreen())->SetProfilingPercent((float)currentUpdate / (profiles[profileIndex].simulationDuration / profiles[profileIndex].simulationStepTime / profiles[profileIndex].stepsPerUpdate));
+		UIScreen.SetProfilingPercent((float)currentUpdate / (profiles[profileIndex].simulationDuration / profiles[profileIndex].simulationStepTime / profiles[profileIndex].stepsPerUpdate));
 
 		UpdateProfilingState();
 	}
 }
-void ProfilingScene::Render(const Graphics::RenderContext& renderContext)
+void ProfilingScene::Render()
 {
-	window.ClearRenderBuffers();
-	UISystem.Render();
-	window.Present();
+	auto& framebuffer = window.AcquireNextFramebuffer();
+	Graphics::RenderContext_OpenGL renderContext{ framebuffer };
+
+	framebuffer.ClearColor();
+
+	UIEngine.Render(renderContext);
+	window.PresentFramebuffer(framebuffer);
 }
 void ProfilingScene::OnEvent(const Input::GenericInputEvent& event)
 {
@@ -84,7 +92,7 @@ void ProfilingScene::StartProfiling()
 	if (profiles.Empty())
 	{
 		Debug::Logger::LogWarning("Client", "No profiles loaded");
-		static_cast<ProfilingUI*>(UISystem.GetScreen())->ProfilingStopped();
+		UIScreen.ProfilingStopped();
 		return;
 	}
 
@@ -119,7 +127,7 @@ void ProfilingScene::UpdateProfilingState()
 	{
 		SystemFinished();
 
-		static_cast<ProfilingUI*>(UISystem.GetScreen())->SetProfilingPercent(0);
+		UIScreen.SetProfilingPercent(0);
 
 		currentUpdate = 0;
 
@@ -163,11 +171,11 @@ void ProfilingScene::StopProfiling()
 	}
 
 	profiling = false;
-	static_cast<ProfilingUI*>(UISystem.GetScreen())->ProfilingStopped();
+	UIScreen.ProfilingStopped();
 }
 void ProfilingScene::NewProfileStarted()
 {
-	static_cast<ProfilingUI*>(UISystem.GetScreen())->LogProfiling("Started profiling profile named \"" + profiles[profileIndex].name + "\".\n");
+	UIScreen.LogProfiling("Started profiling profile named \"" + profiles[profileIndex].name + "\".\n");
 }
 void ProfilingScene::NewSystemStarted()
 {
@@ -181,7 +189,7 @@ void ProfilingScene::ProfileFinished()
 	auto& file = profiles[profileIndex].outputFile;
 	file.Open(profiles[profileIndex].outputFilePath, FileAccessPermission::Write);
 
-	static_cast<ProfilingUI*>(UISystem.GetScreen())->LogProfiling("Finished profiling profile named \"" + profiles[profileIndex].name + "\"\n");
+	UIScreen.LogProfiling("Finished profiling profile named \"" + profiles[profileIndex].name + "\"\n");
 
 	String output;
 

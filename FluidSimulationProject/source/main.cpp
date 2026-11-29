@@ -5,17 +5,27 @@
 #include "Scenes/SimulationVisualisationScene/SimulationVisualisationScene.h"
 #include "Scenes/ProfilingScene/ProfilingScene.h"
 
-CLIENT_API void Setup()
+bool PreInitialization()
 {
-	Debug::Logger::AddOutputFile("outputs/log.txt");
+	Debug::Logger::AddOutputFile("log.txt");
+	return true;
+}
+
+CLIENT_API int Main()
+{
+	Debug::Logger::AddOutputFile("outputs/log.txt");	
+	Debug::Logger::SetLogCallstackPrintMask(Debug::LogType::Warning);
 
 	bool exitApp = false;
 
 	//Setup rendering and window
-	Graphics::OpenGL::GraphicsContext_OpenGL graphicsContext{ Graphics::OpenGL::GraphicsContextProperties_OpenGL{
-		.contextFlags = Graphics::OpenGL::ContextFlags::Debug
+	Graphics::OpenGL::RenderWindow_OpenGL window{ };
+	Graphics::OpenGL::GraphicsContext_OpenGL graphicsContext{ 
+		window, Graphics::OpenGL::GraphicsContextProperties_OpenGL{
+		.profileType = Graphics::ProfileType::Core,
+		.contextFlags = Graphics::OpenGL::ContextFlags::None,
 	} };
-	Graphics::OpenGL::RenderWindow_OpenGL window{ graphicsContext, { } };
+
 	window.SetHiddenFlag(false);
 	window.Raise();
 
@@ -23,10 +33,10 @@ CLIENT_API void Setup()
 	OpenCLContext clContext{ graphicsContext };
 	cl_command_queue clQueue = clContext.GetCommandQueue(true, true);
 
-	LambdaEventHandler<Window::CloseEvent> windowCloseEventHandler{
-		[&](auto event) { exitApp = true; }
-	};
-	window.closeEventDispatcher.AddHandler(windowCloseEventHandler);
+	auto windowCloseEventSubscription = 
+		window.closeEventDispatcher.Subscribe([&](auto event) {
+			exitApp = true;
+		});
 
 	std::function<SceneBlueprint* ()> sceneCreators[]{
 		[&]() { return new SimulationVisualizationScene(clContext, clQueue, window); },
@@ -39,24 +49,29 @@ CLIENT_API void Setup()
 
 	while (!exitApp)
 	{
-		Input::Update();		
+		Input::PollEvents();
 
 		if (currentScene)
 		{
 			Input::GenericInputEvent event;
-			while (window.ProcessInputEvent(event))
+			while (window.GetInputEvent(event))
 			{
-				if (event.TryProcess([&](const Input::KeyDownEvent& event)
+				bool processed = event.Visit<bool>(Visitor{
+					[&](Input::KeyDownEvent& event)
 					{
 						if (event.key == Input::Key::TAB)
 						{
 							delete currentScene;
-							currentSceneIndex = (currentSceneIndex + 1) % _countof(sceneCreators);
+							currentSceneIndex = (currentSceneIndex + 1) % 2;
 							currentScene = sceneCreators[currentSceneIndex]();
 							return true;
 						}
 						return false;
-					}))
+					},
+					[] { return false; }
+					});
+
+				if (processed)
 					continue;
 
 				currentScene->OnEvent(event);
@@ -64,10 +79,12 @@ CLIENT_API void Setup()
 
 			currentScene->Update();
 
-			currentScene->Render({ window.GetSize() });
+			currentScene->Render();
 		}
 
 	}
 
 	delete currentScene;
+
+	return 0;
 }

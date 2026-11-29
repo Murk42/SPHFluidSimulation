@@ -17,7 +17,7 @@ public:
 	~ProfilingScene();
 
 	void Update() override;
-	void Render(const Graphics::RenderContext& renderContext) override;
+	void Render() override;
 	void OnEvent(const Input::GenericInputEvent& event) override;
 
 	void StartProfiling();
@@ -59,8 +59,8 @@ private:
 	Graphics::OpenGL::PanelRenderer_OpenGL panelRenderer{ graphicsContext };
 	Graphics::RendererRegistry rendererRegistry{ texturedRectRenderer, antialiasedTextRenderer, panelRenderer };
 
-	UI::System UISystem{ graphicsContext, rendererRegistry, window };
-	ResourceRef<UI::FontManager> fontManager = resourceManager.LoadResource<UI::FontManager>("fontManager", resourceManager);
+	UI::Engine UIEngine{ window };
+	ProfilingUI UIScreen{ UIEngine, *this };
 
 	Array<Profile> profiles;
 

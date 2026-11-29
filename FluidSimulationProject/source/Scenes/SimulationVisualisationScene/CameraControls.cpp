@@ -2,77 +2,62 @@
 #include "CameraControls.h"
 #include "BlazeEngine/UI/Core/Screen.h"
 
-CameraMouseFocusNode::CameraMouseFocusNode()
+CameraMouseFocusNode::CameraMouseFocusNode(UI::Node& parent) :
+	UI::Node(parent), inputComponent(*this), capturedMouseID(0)
 {
-	InputNode::selectedStateChangedEventDispatcher.AddHandler<&CameraMouseFocusNode::SelectedStateChanged>(*this);
-	InputNode::keyDownEventDispatcher.AddHandler<&CameraMouseFocusNode::KeyDown>(*this);
-	InputNode::keyUpEventDispatcher.AddHandler<&CameraMouseFocusNode::KeyUp>(*this);
-	InputNode::mouseMotionEventDispatcher.AddHandler<&CameraMouseFocusNode::MouseMotion>(*this);
-	InputNode::mouseScrollEventDispatcher.AddHandler<&CameraMouseFocusNode::MouseScroll>(*this);
-	InputNode::mouseButtonDownEventDispatcher.AddHandler<&CameraMouseFocusNode::MouseButtonDown>(*this);
+	inputComponent.SetSelectableFlag(true);
 }
 
-CameraMouseFocusNode::~CameraMouseFocusNode()
+CameraMouseFocusNode::~CameraMouseFocusNode() = default;
+
+void CameraMouseFocusNode::Selected(const UI::SelectedEvent&)
 {
-	InputNode::selectedStateChangedEventDispatcher.RemoveHandler<&CameraMouseFocusNode::SelectedStateChanged>(*this);
-	InputNode::keyDownEventDispatcher.RemoveHandler<&CameraMouseFocusNode::KeyDown>(*this);
-	InputNode::keyUpEventDispatcher.RemoveHandler<&CameraMouseFocusNode::KeyUp>(*this);
-	InputNode::mouseMotionEventDispatcher.RemoveHandler<&CameraMouseFocusNode::MouseMotion>(*this);
-	InputNode::mouseScrollEventDispatcher.RemoveHandler<&CameraMouseFocusNode::MouseScroll>(*this);
-	InputNode::mouseButtonDownEventDispatcher.RemoveHandler<&CameraMouseFocusNode::MouseButtonDown>(*this);
-
+	inputComponent.CaptureMouse(capturedMouseID);
+	Input::ShowCursor(false);
+	if (auto window = GetScreen().GetEngine().GetGraphicsSystem().GetGraphicsContext().GetRenderWindow())
+		window->SetRelativeMouseModeFlag(true);
 }
-void CameraMouseFocusNode::SelectedStateChanged(const SelectedStateChangedEvent& event)
+
+void CameraMouseFocusNode::Deselected(const UI::DeselectedEvent& event)
 {
-	if (IsSelected())
-	{
-		CaptureMouse(caputredMouseID);
-
-		if (auto inputSubSystem = GetInputSubSystem())
-			if (auto window = inputSubSystem->GetWindow())
-			{
-				window->SetRelativeMouseModeFlag(true);
-			}
-	}
-	else
-	{
-		ReleaseMouse(caputredMouseID);
-
-		if (auto inputSubSystem = GetInputSubSystem())
-			if (auto window = inputSubSystem->GetWindow())
-			{
-				window->WarpMouseInWindow(Vec2f(window->GetSize()) / 2);
-				window->SetRelativeMouseModeFlag(false);
-			}
-	}
+	inputComponent.FreeMouse();
+	Input::ShowCursor(true);
+	if (auto window = GetScreen().GetEngine().GetGraphicsSystem().GetGraphicsContext().GetRenderWindow())
+		window->SetRelativeMouseModeFlag(false);
 }
-void CameraMouseFocusNode::KeyDown(const UI::UIKeyDownEvent& event)
+
+void CameraMouseFocusNode::KeyDownHandler(const UI::KeyDownEvent& event)
 {
 	if (event.key == Input::Key::ESCAPE)
-		Unselect();
+		inputComponent.Deselect();
 	else
-		keyDownEventDispatcher.Call(event);
+		(void)KeyDown.Call(event);
 }
-void CameraMouseFocusNode::KeyUp(const UI::UIKeyUpEvent& event)
+
+void CameraMouseFocusNode::KeyUpHandler(const UI::KeyUpEvent& event)
 {
 	if (event.key != Input::Key::ESCAPE)
-		keyUpEventDispatcher.Call(event);
+		(void)KeyUp.Call(event);
 }
-void CameraMouseFocusNode::MouseMotion(const UI::UIMouseMotionEvent& event)
+
+void CameraMouseFocusNode::MouseMotionHandler(const UI::MouseMotionEvent& event)
 {
-	if (IsSelected())
-		mouseMotionEventDispatcher.Call(event);
+	if (inputComponent.IsSelected())
+		(void)MouseMotion.Call(event);
 }
-void CameraMouseFocusNode::MouseScroll(const UI::UIMouseScrollEvent& event)
+
+void CameraMouseFocusNode::MouseScrollHandler(const UI::MouseScrollEvent& event)
 {
-	if (IsSelected())
-		mouseScrollEventDispatcher.Call(event);
+	if (inputComponent.IsSelected())
+		(void)MouseScroll.Call(event);
 }
-void CameraMouseFocusNode::MouseButtonDown(const UI::UIMouseButtonDownEvent& event)
+
+void CameraMouseFocusNode::MouseButtonDownHandler(const UI::MouseButtonDownEvent& event)
 {
-	caputredMouseID = event.mouseID;
-	Select();
+	capturedMouseID = event.mouseID;
+	event.inputSubSystem.Select(inputComponent);
 }
+
 UI::Node::HitStatus CameraMouseFocusNode::HitTest(Vec2f)
 {
 	return HitStatus::HitBlocking;
@@ -84,39 +69,32 @@ CameraControls::CameraControls() :
 {
 }
 CameraControls::~CameraControls()
+= default;
+
+void CameraControls::SetAsTargetNode(CameraMouseFocusNode* newNode)
 {
-	if (this->node != nullptr)
+	if (node != nullptr)
 	{
-		this->node->keyDownEventDispatcher.AddHandler<&CameraControls::KeyDown>(*this);
-		this->node->keyUpEventDispatcher.AddHandler<&CameraControls::KeyUp>(*this);
-		this->node->mouseMotionEventDispatcher.AddHandler<&CameraControls::MouseMotion>(*this);
-		this->node->mouseScrollEventDispatcher.AddHandler < &CameraControls::MouseScroll>(*this);
-	}
-}
-void CameraControls::SetAsTargetNode(CameraMouseFocusNode* node)
-{
-	if (this->node != nullptr)
-	{
-		this->node->keyDownEventDispatcher.RemoveHandler<&CameraControls::KeyDown>(*this);
-		this->node->keyUpEventDispatcher.RemoveHandler<&CameraControls::KeyUp>(*this);
-		this->node->mouseMotionEventDispatcher.RemoveHandler<&CameraControls::MouseMotion>(*this);
-		this->node->mouseScrollEventDispatcher.RemoveHandler < &CameraControls::MouseScroll>(*this);
+		keyDownSubscription.Unsubscribe();
+		keyUpSubscription.Unsubscribe();
+		mouseMotionSubscription.Unsubscribe();
+		mouseScrollSubscription.Unsubscribe();
 	}
 
-	this->node = node;
+	node = newNode;
 
-	if (this->node != nullptr)
+	if (node != nullptr)
 	{
-		this->node->keyDownEventDispatcher.AddHandler<&CameraControls::KeyDown>(*this);
-		this->node->keyUpEventDispatcher.AddHandler<&CameraControls::KeyUp>(*this);
-		this->node->mouseMotionEventDispatcher.AddHandler<&CameraControls::MouseMotion>(*this);
-		this->node->mouseScrollEventDispatcher.AddHandler < &CameraControls::MouseScroll>(*this);
+		keyDownSubscription = node->KeyDown.Subscribe<&CameraControls::KeyDown>(this);
+		keyUpSubscription = node->KeyUp.Subscribe<&CameraControls::KeyUp>(this);
+		mouseMotionSubscription = node->MouseMotion.Subscribe<&CameraControls::MouseMotion>(this);
+		mouseScrollSubscription = node->MouseScroll.Subscribe<&CameraControls::MouseScroll>(this);
 		firstFrame = true;
 	}
 }
 void CameraControls::Update()
 {
-	float dt = inputUpdateStopwatch.Reset();
+	float dt = static_cast<float>(inputUpdateStopwatch.Reset());
 
 	if (firstFrame)
 	{
@@ -151,26 +129,27 @@ Vec3f CameraControls::GetCameraPos() const
 {
 	return cameraPos;
 }
-void CameraControls::SetCameraAngles(Vec2f cameraAngles)
+void CameraControls::SetCameraAngles(Vec2f newCameraAngles)
 {
-	this->cameraAngles = cameraAngles;
+	cameraAngles = newCameraAngles;
+	cameraRot = Quatf(Vec3f(0, 1, 0), newCameraAngles.y) * Quatf(Vec3f(1, 0, 0), newCameraAngles.x);
 }
 void CameraControls::SetCameraPos(Vec3f pos)
 {
 	this->cameraPos = pos;
 }
-void CameraControls::MouseMotion(const UI::UIMouseMotionEvent& event)
+void CameraControls::MouseMotion(const UI::MouseMotionEvent& event)
 {
-	cameraAngles.x += -(float)event.delta.y / 500;
-	cameraAngles.y += (float)event.delta.x / 500;
+	cameraAngles.x += static_cast<float>(event.delta.y) / 500;
+	cameraAngles.y += static_cast<float>(event.delta.x) / 500;
 	cameraRot = Quatf(Vec3f(0, 1, 0), cameraAngles.y) * Quatf(Vec3f(1, 0, 0), cameraAngles.x);
 }
-void CameraControls::MouseScroll(const UI::UIMouseScrollEvent& event)
+void CameraControls::MouseScroll(const UI::MouseScrollEvent& event)
 {
 	cameraSpeed *= std::pow(0.9f, -event.amount.y);
 	cameraSpeed = std::clamp(cameraSpeed, 0.01f, 20.0f);
 }
-void CameraControls::KeyDown(const UI::UIKeyDownEvent& event)
+void CameraControls::KeyDown(const UI::KeyDownEvent& event)
 {
 	using namespace Input;
 	using enum Key;
@@ -180,12 +159,12 @@ void CameraControls::KeyDown(const UI::UIKeyDownEvent& event)
 
 	switch (event.key)
 	{
-	case W: this->FORWARD = true; break;
-	case A: this->LEFT = true; break;
-	case S: this->BACKWARD = true; break;
-	case D: this->RIGHT = true; break;
+	case W: this->FORWARD = true; this->BACKWARD = false; break;
+	case A: this->LEFT = true; this->RIGHT = false; break;
+	case S: this->BACKWARD = true; this->FORWARD = false; break;
+	case D: this->RIGHT = true; this->LEFT = false; break;
 	case SPACE:
-		if (bool(event.modifier & KeyModifier::SHIFT))
+		if (static_cast<bool>(event.modifier & KeyModifier::SHIFT))
 			this->DOWN = true;
 		else
 			this->UP = true;
@@ -194,7 +173,7 @@ void CameraControls::KeyDown(const UI::UIKeyDownEvent& event)
 		break;
 	}
 }
-void CameraControls::KeyUp(const UI::UIKeyUpEvent& event)
+void CameraControls::KeyUp(const UI::KeyUpEvent& event)
 {
 	using namespace Input;
 	using enum Key;

@@ -80,10 +80,10 @@ namespace SPH
 		threadPool.WaitForAll(5.0f);		
 		threadPool.AllocateThreads(threads);
 		if (threads != 0)
-			threadPool.RunTask([](uintMem threadIndex, uintMem threadCount, ThreadParallelTaskManager& manager) -> uint {
-				manager.SimulationThreadFunc(ThreadContext(manager, threadIndex, threadCount));
+			threadPool.RunTask([](uintMem threadIndex, uintMem threadCount, ThreadParallelTaskManager& manager) -> int {
+				SimulationThreadFunc(ThreadContext(manager, threadIndex, threadCount));
 				return 0;
-				}, *this);
+				}, std::ref(*this));
 	}
 	void ThreadParallelTaskManager::FinishTasks()
 	{

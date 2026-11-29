@@ -1,7 +1,8 @@
 #pragma once
+#include "pch.h"
 #include "Scenes/Scene.h"
-#include "Scenes/SimulationVisualisationScene/SimVisUI.h"
 #include "CameraControls.h"
+#include "SimVisUI.h"
 #include "SPH/OpenCL/OpenCLContext.h"
 #include "SPH/Graphics/ParticleRenderer.h"
 #include "SPH/Core/SceneBlueprint.h"
@@ -16,7 +17,7 @@ public:
 	virtual SPH::ParticleBufferManager& GetStaticParticlesBufferManager() = 0;
 
 	virtual void Update(float dt, uintMem simulationSteps) = 0;
-	virtual void Render(const Graphics::RendererRegistry& registry, const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) = 0;
+	virtual void Render(const Graphics::RenderContext& renderContext, const Mat4f& modelMatrix) = 0;
 };
 
 class SimulationVisualizationScene :
@@ -46,14 +47,10 @@ public:
 	Graphics::OpenGL::GraphicsContext_OpenGL& graphicsContext;
 
 	SPH::ParticleRenderer particleRenderer{ graphicsContext };
-	Graphics::OpenGL::TexturedRectRenderer_OpenGL texturedRectRenderer{ graphicsContext };
-	Graphics::OpenGL::AntialiasedTextRenderer_OpenGL antialiasedTextRenderer{ graphicsContext };
-	Graphics::OpenGL::PanelRenderer_OpenGL panelRenderer{ graphicsContext };
 	Graphics::OpenGL::BasicIndexedMeshRenderer_OpenGL basicMeshRenderer{ graphicsContext };
-	Graphics::RendererRegistry rendererRegistry{ particleRenderer, texturedRectRenderer, antialiasedTextRenderer, panelRenderer, basicMeshRenderer };
 
-	UI::System UISystem{ graphicsContext, rendererRegistry, window };
-	ResourceRef<UI::FontManager> fontManager = resourceManager.LoadResource<UI::FontManager>("fontManager",  resourceManager);
+	UI::Engine UIEngine{ window };
+	SimVisUI UIScreen{ UIEngine, *this };
 
 	CameraControls cameraControls;
 
@@ -62,6 +59,8 @@ public:
 
 	Vec3f imagingCameraPos;
 	Vec2f imagingCameraAngles;
+
+	ColorRGBAf clearColor = 0x000000ff_rgba;
 
 	Stopwatch frameStopwatch;
 	Stopwatch FPSStopwatch;
@@ -75,11 +74,11 @@ public:
 	void LoadScene();
 
 	void Update() override;
-	void Render(const Graphics::RenderContext& renderContext) override;
+	void Render() override;
 	void OnEvent(const Input::GenericInputEvent& event) override;
 
 	void WindowResized(const Window::ResizedEvent& event);
-	EVENT_MEMBER_FUNCTION(SimulationVisualizationScene, WindowResized, window.resizedEventDispatcher);
+	EVENT_SUBSCRIPTION(SimulationVisualizationScene, WindowResized, window.resizedEventDispatcher);
 
 	void InitializeSystemAndSetAsCurrent(uintMem index);
 };

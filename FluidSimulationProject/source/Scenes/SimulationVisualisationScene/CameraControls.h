@@ -1,26 +1,37 @@
 #pragma once
-#include "BlazeEngine/UI/Input/InputNode.h"
+#include "BlazeEngine/UI/Input/InputComponent.h"
 
-class CameraMouseFocusNode : public UI::InputNode
+class CameraMouseFocusNode : public UI::Node
 {
 public:
-	EventDispatcher<UI::UIMouseMotionEvent> mouseMotionEventDispatcher;
-	EventDispatcher<UI::UIMouseScrollEvent> mouseScrollEventDispatcher;
-	EventDispatcher<UI::UIKeyDownEvent> keyDownEventDispatcher;
-	EventDispatcher<UI::UIKeyUpEvent> keyUpEventDispatcher;
+	UI::Signaler<UI::MouseMotionEvent> MouseMotion;
+	UI::Signaler<UI::MouseScrollEvent> MouseScroll;
+	UI::Signaler<UI::KeyDownEvent> KeyDown;
+	UI::Signaler<UI::KeyUpEvent> KeyUp;
 
-	CameraMouseFocusNode();
+	CameraMouseFocusNode(UI::Node& parent);
 	~CameraMouseFocusNode();
 private:
-	Input::MouseID caputredMouseID;
+	UI::InputComponent inputComponent;
 
-	void SelectedStateChanged(const SelectedStateChangedEvent& event);
+	Input::MouseID capturedMouseID;
 
-	void KeyDown(const UI::UIKeyDownEvent& event);
-	void KeyUp(const UI::UIKeyUpEvent& event);
-	void MouseMotion(const UI::UIMouseMotionEvent& event);
-	void MouseScroll(const UI::UIMouseScrollEvent& event);
-	void MouseButtonDown(const UI::UIMouseButtonDownEvent& event);
+	
+	void Selected(const UI::SelectedEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, Selected, inputComponent.Selected)
+	void Deselected(const UI::DeselectedEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, Deselected, inputComponent.Deselected)
+
+	void KeyDownHandler(const UI::KeyDownEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, KeyDownHandler, inputComponent.KeyDown)
+	void KeyUpHandler(const UI::KeyUpEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, KeyUpHandler, inputComponent.KeyUp)
+	void MouseMotionHandler(const UI::MouseMotionEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, MouseMotionHandler, inputComponent.MouseMotion)
+	void MouseScrollHandler(const UI::MouseScrollEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, MouseScrollHandler, inputComponent.MouseScroll)
+	void MouseButtonDownHandler(const UI::MouseButtonDownEvent& event);
+	SIGNAL_SUBSCRIPTION(CameraMouseFocusNode, MouseButtonDownHandler, inputComponent.MouseButtonDown)
 
 	HitStatus HitTest(Vec2f) override;
 };
@@ -31,7 +42,7 @@ public:
 	CameraControls();
 	~CameraControls();
 
-	void SetAsTargetNode(CameraMouseFocusNode* node);
+	void SetAsTargetNode(CameraMouseFocusNode* newNode);
 
 	void Update();
 
@@ -39,7 +50,7 @@ public:
 	Vec2f GetCameraAngles() const;
 	Vec3f GetCameraPos() const;
 
-	void SetCameraAngles(Vec2f cameraAngles);
+	void SetCameraAngles(Vec2f newCameraAngles);
 	void SetCameraPos(Vec3f pos);
 private:
 	float cameraSpeed;
@@ -57,9 +68,13 @@ private:
 	bool DOWN : 1;
 
 	Stopwatch inputUpdateStopwatch;
+	UI::Signaler<UI::KeyDownEvent>::Subscription keyDownSubscription;
+	UI::Signaler<UI::KeyUpEvent>::Subscription keyUpSubscription;
+	UI::Signaler<UI::MouseMotionEvent>::Subscription mouseMotionSubscription;
+	UI::Signaler<UI::MouseScrollEvent>::Subscription mouseScrollSubscription;
 
-	void KeyDown(const UI::UIKeyDownEvent& event);
-	void KeyUp(const UI::UIKeyUpEvent& event);
-	void MouseMotion(const UI::UIMouseMotionEvent& event);
-	void MouseScroll(const UI::UIMouseScrollEvent& event);
+	void KeyDown(const UI::KeyDownEvent& event);
+	void KeyUp(const UI::KeyUpEvent& event);
+	void MouseMotion(const UI::MouseMotionEvent& event);
+	void MouseScroll(const UI::MouseScrollEvent& event);
 };

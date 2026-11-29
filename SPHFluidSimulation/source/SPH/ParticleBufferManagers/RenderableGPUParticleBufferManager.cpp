@@ -129,7 +129,7 @@ namespace SPH
 
 		//The OpenGL buffers aren't created so they need to be created
 		bufferGL = Graphics::OpenGL::ImmutableMappedGraphicsBuffer();
-		bufferGL.Allocate(particles, bufferSize, Graphics::OpenGL::GraphicsBufferMapAccessFlags::Write, Graphics::OpenGL::GraphicsBufferMapType::None);
+		bufferGL.Allocate(particles, bufferSize, Graphics::OpenGL::GraphicsBufferMapAccessFlags::Write, Graphics::OpenGL::GraphicsBufferMapType::Temporary);
 
 		uintMem alignedBufferSize = bufferSize;
 		if (buffers.Count() == 1)

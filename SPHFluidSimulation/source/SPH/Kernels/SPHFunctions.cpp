@@ -297,7 +297,6 @@ namespace SPH::Details
 	void KERNEL PrepareStaticParticlesHashMap(uint64 threadID, volatile GLOBAL HASH_TYPE* hashMap, uint64 hashMapSize, CONSTANT STRUCT StaticParticle* inParticles, float maxInteractionDistance, uint64 particleCount)
 	{
 		STOP_EXTENSIVE_WORK_ITEMS(particleCount)
-
 		INITIALIZE_THREAD_ID();	
 
 		uint32 particleHash = GetHash(GetCell(inParticles[threadID].positionAndPressure.xyz(), maxInteractionDistance)) % hashMapSize;

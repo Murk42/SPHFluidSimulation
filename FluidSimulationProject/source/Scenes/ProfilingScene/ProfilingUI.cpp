@@ -2,39 +2,36 @@
 #include "ProfilingUI.h"
 #include "ProfilingScene.h"
 
-ProfilingUI::ProfilingUI(ResourceManager& resourceManager, ProfilingScene& scene)
-	: Screen(resourceManager), scene(scene)
+ProfilingUI::ProfilingUI(UI::Engine& engine, ProfilingScene& scene)
+	: Screen(engine), scene(scene)
 {
+	textStyle20 = "default20";
+	textStyle28 = "default28";
 
-	titleText.SetParent(this);
-	titleText.SetTransform({ .pos = Vec2f(0, -24), .parentPivot = Vec2f(0.5f, 1.0f), .pivot = Vec2f(0.5f, 1.0f), });
+	titleText.SetTransform({ .position = Vec2f(0, -24), .parentPivot = Vec2f(0.5f, 1.0f), .pivot = Vec2f(0.5f, 1.0f) });
 	titleText.SetText("Simulation profiling");
-	titleText.SetTextStyle({ .fontName = "default", .fontHeight = 28 });
+	titleText.SetTextStyleID(textStyle28);
 
-	profilingStateText.SetParent(this);
-	profilingStateText.SetTransform({ .pos = Vec2f(10, -50), .parentPivot = Vec2f(0.0f, 1.0f), .pivot = Vec2f(0.0f, 1.0f) });
+	profilingStateText.SetTransform({ .position = Vec2f(10, -50), .parentPivot = Vec2f(0.0f, 1.0f), .pivot = Vec2f(0.0f, 1.0f) });
 	profilingStateText.SetText("Not profiling");
-	profilingStateText.SetTextStyle({ .fontName = "default", .fontHeight = 20 });
+	profilingStateText.SetTextStyleID(textStyle20);
 
-	startProfilingButton.SetParent(&profilingStateText);
-	startProfilingButton.SetTransform({ .pos = Vec2f(0, -5), .parentPivot = Vec2f(0.0f, 0.0f), .pivot = Vec2f(0.0f, 1.0f), .size = Vec2f(200, 40) });
+	startProfilingButton.SetTransform({ .position = Vec2f(0, -5), .parentPivot = Vec2f(0.0f, 0.0f), .pivot = Vec2f(0.0f, 1.0f), .size = Vec2f(200, 40) });
 	//startProfilingButton.textRenderUnit.SetFont(font);
 	//startProfilingButton.textRenderUnit.SetFontHeight(20);
 	//startProfilingButton.textRenderUnit.SetText("Start profiling");
-	startProfilingButton.SetPressedEventCallback([&](auto event) {
+	startProfilingButton.SetPressedCallback([&] {
 		profilingStateText.SetText("Profiling");
 		profilingLog.SetText("");
 		startProfilingButton.Disable();
 		scene.StartProfiling();
 		});
 
-	profilingPercent.SetParent(&startProfilingButton);
-	profilingPercent.SetTransform({ .pos = Vec2f(5, 0), .parentPivot = Vec2f(1.0f, 0.5f), .pivot = Vec2f(0.0f, 0.5f), });
+	profilingPercent.SetTransform({ .position = Vec2f(5, 0), .parentPivot = Vec2f(1.0f, 0.5f), .pivot = Vec2f(0.0f, 0.5f), });
 	profilingPercent.SetText("");
-	profilingPercent.SetTextStyle({ .fontName = "default", .fontHeight = 20 });
+	profilingPercent.SetTextStyleID(textStyle20);
 
-	profilingLog.SetParent(this);
-	profilingLog.SetTransform({ .pos = Vec2f(5, 5), .parentPivot = Vec2f(0.0f, 0.0f), .pivot = Vec2f(0.0f, 0.0f), .size = Vec2f(1000, 950), });
+	profilingLog.SetTransform({ .position = Vec2f(5, 5), .parentPivot = Vec2f(0.0f, 0.0f), .pivot = Vec2f(0.0f, 0.0f), .size = Vec2f(1000, 950), });
 }
 
 ProfilingUI::~ProfilingUI()
