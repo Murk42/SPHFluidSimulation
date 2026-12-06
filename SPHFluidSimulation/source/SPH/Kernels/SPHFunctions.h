@@ -45,7 +45,12 @@ namespace SPH::Details
 		const std::atomic_uint32_t* staticParticlesHashMap,
 		const float deltaTime,
 		const ParticleBehaviourParameters* parameters,
-		uint64 triangleCount,
+		uint64 triangleHashMapSize,
+		const uint32* triangleHashMap,
+		const uint32* triangleIndices,
 		const Triangle* triangles
 	);
+
+	//Distance at which the mesh triangles stop pushing particles
+	float TriangleInteractionDistance();
 }

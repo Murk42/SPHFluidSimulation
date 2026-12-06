@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "MeshProcessor.h"
 
 // True if `axis` separates the triangle (v0, v1, v2) from a box centred at the
 // origin with half-extents `h`. A zero axis (parallel edges) never separates.
@@ -45,4 +46,68 @@ bool aabbTriangleIntersect(const Vec3f& boxMin, const Vec3f& boxMax,
             if (separatedOnAxis(a.CrossProduct(e), v0, v1, v2, h)) return false;
 
     return true; // no separating axis found
+}
+MeshMetadata::MeshMetadata(float cellSize, float interactionDistance, ArrayView<Graphics::BasicIndexedMesh::Triangle> triangles)
+{
+    struct Entry
+    {
+        uint32 hash;
+        uint32 triangle;
+    };
+    Array<Entry> entries;
+
+    const Vec3f padding{ interactionDistance };
+    for (uint32 i = 0; i < triangles.Count(); ++i)
+    {
+        const auto& t = triangles[i];
+
+        //Every point within interactionDistance of the triangle lies in this range of cells
+        Vec3f min = Math::Min(Math::Min(t.p1, t.p2), t.p3) - padding;
+        Vec3f max = Math::Max(Math::Max(t.p1, t.p2), t.p3) + padding;
+        Vec3i32 minCell{ Math::Floor(min / cellSize) };
+        Vec3i32 maxCell{ Math::Floor(max / cellSize) + Vec3f(1.0f) };
+
+        for (const Vec3i32 cell : VectorRange{ minCell, maxCell })
+        {
+            //Points within interactionDistance of the cell lie in the cell grown by interactionDistance, so this skips the
+            //cells of the bounding box that are far from a slanted triangle
+            Vec3f cellMin = Vec3f(cell) * cellSize - padding;
+            Vec3f cellMax = (Vec3f(cell) + Vec3f(1.0f)) * cellSize + padding;
+            if (aabbTriangleIntersect(cellMin, cellMax, t.p1, t.p2, t.p3))
+                entries.AddBack(Entry{ SPH::SimulationEngine::GetHash(Vec3u(cell)), i });
+        }
+    }
+
+    //One bucket per entry keeps collisions rare
+    const uintMem hashMapSize = std::max<uintMem>(entries.Count(), 1);
+    Array<Array<uint32>> buckets(hashMapSize);
+    for (const Entry& entry : entries)
+    {
+        auto& bucket = buckets[entry.hash % hashMapSize];
+        //Cells of one triangle can share a bucket. Entries come in triangle order, so a duplicate is always the last one added
+        if (bucket.Empty() || bucket.Last() != entry.triangle)
+            bucket.AddBack(entry.triangle);
+    }
+
+    hashMap.ReserveExactly(hashMapSize + 1);
+    for (auto& bucket : buckets)
+    {
+        hashMap.AddBack(static_cast<uint32>(indices.Count()));
+        indices.Append(std::move(bucket));
+    }
+    hashMap.AddBack(static_cast<uint32>(indices.Count()));
+
+#ifndef NDEBUG
+    //Self-check: a particle on a triangle's vertex must find that triangle in its cell's bucket
+    for (uint32 i = 0; i < triangles.Count(); ++i)
+    {
+        Vec3u cell{ Vec3i32{ Math::Floor(triangles[i].p1 / cellSize) } };
+        uint32 bucket = SPH::SimulationEngine::GetHash(cell) % hashMapSize;
+        bool found = false;
+        for (uint32 j = hashMap[bucket]; j < hashMap[bucket + 1]; ++j)
+            found |= indices[j] == i;
+        if (!found)
+            Debug::Logger::LogError("SPH Library", Format("Triangle hash map is missing triangle {}", i));
+    }
+#endif
 }

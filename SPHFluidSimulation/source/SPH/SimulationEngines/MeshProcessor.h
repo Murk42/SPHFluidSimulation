@@ -1,37 +1,26 @@
 #pragma once
 #include "SPH/Core/SimulationEngine.h"
+#include "SPH/Core/SceneBlueprint.h"
 
 bool aabbTriangleIntersect(const Vec3f& boxMin, const Vec3f& boxMax,
                            const Vec3f& t0, const Vec3f& t1, const Vec3f& t2);
 
-template<typename T>
-concept TriangleType = requires (const T& value)
-{
-    { value.GetPoint1() } -> std::same_as<Vec3f>;
-    { value.GetPoint2() } -> std::same_as<Vec3f>;
-    { value.GetPoint3() } -> std::same_as<Vec3f>;
-};
+/*
+    Spatial hash of the mesh triangles on the particles' cell grid, laid out like the particle hash maps: bucket h holds
+    the triangles indices[hashMap[h]] .. indices[hashMap[h + 1]], and hashMap has GetHashMapSize() + 1 entries.
 
+    A triangle is put in every cell that has a point within interactionDistance of it, so a particle only needs the
+    bucket of its own cell. A bucket holds each triangle at most once; colliding cells can add triangles that are far
+    away, which the force's distance check ignores.
+*/
 struct MeshMetadata
 {
-    using Index = uintMem;
-    struct CellData
-    {
-        Index start, end;
-    };
+    Array<uint32> hashMap;
+    Array<uint32> indices;
 
-    Array<CellData> hashMap;
-    Array<Index> indices;
+    MeshMetadata(float cellSize, float interactionDistance, ArrayView<Graphics::BasicIndexedMesh::Triangle> triangles);
 
-    template<TriangleType T>
-    MeshMetadata(uintMem hashMapSize, float maxInteractionDistance, ArrayView<T> triangles);
-    ~MeshMetadata() = default;
-
-private:
-    static auto CircularMod(auto a, auto n)
-    {
-        return ((a % n) + n) % n;
-    }
+    uintMem GetHashMapSize() const { return hashMap.Count() - 1; }
 };
 
 template<IntegerType T, uintMem S>
@@ -102,42 +91,3 @@ template<IntegerType T, uintMem S>
 auto begin(const VectorRange<T, S>& range) { return range.Begin(); }
 template<IntegerType T, uintMem S>
 auto end(const VectorRange<T, S>& range) { return range.End(); }
-
-template<TriangleType T>
-inline MeshMetadata::MeshMetadata(uintMem hashMapSize, float maxInteractionDistance, ArrayView<T> triangles)
-{
-    //Parentheses: braces would pick the initializer_list constructor and make one element
-    Array<Array<Index>> hashMapIndices(hashMapSize);
-
-    uintMem indexCount = 0;
-    for (uintMem i = 0; i < triangles.Count(); ++i)
-    {
-        Vec3f p1 = triangles[i].GetPoint1();
-        Vec3f p2 = triangles[i].GetPoint2();
-        Vec3f p3 = triangles[i].GetPoint3();
-
-        Vec3f min = Math::Min(Math::Min(p1, p2), p3);
-        Vec3f max = Math::Max(Math::Max(p1, p2), p3);
-
-        Vec3i32 minCell{ Math::Floor(min / maxInteractionDistance) - Vec3f(1.0f) };
-        Vec3i32 maxCell{ Math::Ceil(max / maxInteractionDistance) + Vec3f(1.0f) };
-
-        for (const Vec3i pos : VectorRange { minCell, maxCell})
-        {
-	        uint hash = SPH::SimulationEngine::GetHash(Vec3u(pos)) % hashMapSize;
-            hashMapIndices[hash].AddBack(i);
-            ++indexCount;
-        }
-    }
-
-    indices.ReserveExactly(indexCount);
-    hashMap.ReserveExactly(hashMapSize);
-    for (auto& hashIndices : hashMapIndices)
-    {
-        uintMem start = indices.Count();
-        uintMem end = start + hashIndices.Count();
-
-        hashMap.AddBack(start, end);
-        indices.Append(std::move(hashIndices));
-    }
-}

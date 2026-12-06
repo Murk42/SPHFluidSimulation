@@ -2,6 +2,7 @@
 #include "SPH/Core/SceneBlueprint.h"
 #include "SPH/SimulationEngines/SimulationEngineCPU.h"
 #include "SPH/kernels/SPHFunctions.h"
+#include "MeshProcessor.h"
 
 //#define DEBUG_BUFFERS_CPU
 
@@ -36,6 +37,8 @@ namespace SPH
 		uint32* particleMap;
 
 		Array<Graphics::BasicIndexedMesh::Triangle>& triangles;
+		Array<uint32>& triangleHashMap;
+		Array<uint32>& triangleIndices;
 
 		//this is nullptr when parallelPartialSum is false
 		std::atomic_uint32_t* hashMapGroupSums;
@@ -198,7 +201,9 @@ namespace SPH
 					task.staticParticlesHashMap.Ptr(),
 					task.dt,
 					&task.particleBehaviourParameters,
-					task.triangles.Count(),
+					task.triangleHashMap.Count() - 1,
+					task.triangleHashMap.Ptr(),
+					task.triangleIndices.Ptr(),
 					(Triangle*)task.triangles.Ptr()
 				);
 
@@ -421,6 +426,10 @@ namespace SPH
 		InitializeDynamicParticles(scene, dynamicParticlesBufferManager);
 
 		triangles = scene.GetMesh().CreateTriangleArray();
+		//Always has at least one bucket, so the kernel never sees an empty map
+		MeshMetadata meshMetadata{ particleBehaviourParameters.maxInteractionDistance, Details::TriangleInteractionDistance(), triangles };
+		triangleHashMap = std::move(meshMetadata.hashMap);
+		triangleIndices = std::move(meshMetadata.indices);
 	}
 	void SimulationEngineCPU::Update(float deltaTime, uint simulationSteps)
 	{
@@ -441,6 +450,8 @@ namespace SPH
 			.staticParticlesHashMap = staticParticlesHashMap,
 			.particleMap = particleMap.Ptr(),
 			.triangles = triangles,
+			.triangleHashMap = triangleHashMap,
+			.triangleIndices = triangleIndices,
 			.hashMapGroupSums = hashMapGroupSums.Ptr(),
 			.simulationSteps = simulationSteps,
 			.dt = deltaTime,

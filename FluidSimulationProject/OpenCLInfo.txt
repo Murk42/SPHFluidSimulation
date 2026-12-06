@@ -19,7 +19,7 @@ Global mem size: 7.9 GB
 Local mem type: CL_LOCAL
 Local mem size: 48 KB
 -------------Other device info-------------
-Maximum device queues: 798863917056
+Maximum device queues: 4294967296
 Profiling timer resoultion: 1000ns
 Preferred interop user sync: false
 OpenCL C version: OpenCL C 1.2 
@@ -98,8 +98,8 @@ Preferred work group size multiple: 32
 Private memory size: 0
 
 Function name: "UpdateParticleDynamics"
-Argument count: 15
-Arguments: ulong threadID, ulong dynamicParticlesCount, ulong dynamicParticlesHashMapSize, ulong staticParticlesCount, ulong staticParticlesHashMapSize, struct DynamicParticle* inParticles, struct DynamicParticle* outParticles, uint* hashMap, uint* particleMap, struct StaticParticle* staticParticles, uint* staticParticlesHashMap, float deltaTime, struct ParticleBehaviourParameters* parameters, ulong triangleCount, struct Triangle* triangles
+Argument count: 17
+Arguments: ulong threadID, ulong dynamicParticlesCount, ulong dynamicParticlesHashMapSize, ulong staticParticlesCount, ulong staticParticlesHashMapSize, struct DynamicParticle* inParticles, struct DynamicParticle* outParticles, uint* hashMap, uint* particleMap, struct StaticParticle* staticParticles, uint* staticParticlesHashMap, float deltaTime, struct ParticleBehaviourParameters* parameters, ulong triangleHashMapSize, uint* triangleHashMap, uint* triangleIndices, struct Triangle* triangles
 Work group size: 256
 Compiled work group size: 0, 0, 0
 Local memory size: 1

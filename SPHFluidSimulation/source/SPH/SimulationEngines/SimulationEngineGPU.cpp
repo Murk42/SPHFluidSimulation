@@ -18,15 +18,10 @@ namespace SPH
 		Vec4f p1;
 		Vec4f p2;
 		Vec4f p3;
-
-		Vec3f GetPoint1() const { return p1.xyz(); }
-		Vec3f GetPoint2() const { return p2.xyz(); }
-		Vec3f GetPoint3() const { return p3.xyz(); }
 	};
-	static Array<OpenCLTriangle> GetOpenCLTriangles(const Graphics::BasicIndexedMesh& mesh)
+	static Array<OpenCLTriangle> GetOpenCLTriangles(ArrayView<Graphics::BasicIndexedMesh::Triangle> tris)
 	{
-		auto tris = mesh.CreateTriangleArray();
-		Array<OpenCLTriangle> out{ tris.Count() };
+		Array<OpenCLTriangle> out(tris.Count());
 		for (uintMem i = 0; i < tris.Count(); ++i)
 		{
 			out[i].p1 = Vec4f(tris[i].p1, 0.0f);
@@ -142,6 +137,18 @@ namespace SPH
 			clReleaseMemObject(triangles);
 			triangles = nullptr;
 		}
+		if (triangleHashMap != nullptr)
+		{
+			clReleaseMemObject(triangleHashMap);
+			triangleHashMap = nullptr;
+		}
+		if (triangleIndices != nullptr)
+		{
+			clReleaseMemObject(triangleIndices);
+			triangleIndices = nullptr;
+		}
+		triangleHashMapSize = 0;
+		triangleCount = 0;
 
 
 		dynamicParticlesHashMapSize = 0;
@@ -702,9 +709,8 @@ namespace SPH
 	{
 		cl_int ret{ };
 
-		const auto& mesh = scene.GetMesh();
-		auto _triangles = GetOpenCLTriangles(mesh);
-		if (_triangles.Empty())
+		auto meshTriangles = scene.GetMesh().CreateTriangleArray();
+		if (meshTriangles.Empty())
 		{
 			triangleHashMap = nullptr;
 			triangleIndices = nullptr;
@@ -715,18 +721,19 @@ namespace SPH
 		}
 		else
 		{
-
+			//The triangle cells must be the particle cells, the kernel looks triangles up by the particle's cell
 			MeshMetadata meshMetadata{
-				_triangles.Count(),
 				particleBehaviourParameters.maxInteractionDistance,
-				ArrayView<OpenCLTriangle>{_triangles}
+				Details::TriangleInteractionDistance(),
+				meshTriangles
 			};
+			auto _triangles = GetOpenCLTriangles(meshTriangles);
 
-			triangleHashMap = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(MeshMetadata::CellData) * meshMetadata.hashMap.Count(), meshMetadata.hashMap.Ptr(), &ret);
+			triangleHashMap = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(uint32) * meshMetadata.hashMap.Count(), meshMetadata.hashMap.Ptr(), &ret);
 			if (!CL_CHECK_RET_VALUE(ret))
 				return false;
 
-			triangleIndices = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(MeshMetadata::Index) * meshMetadata.indices.Count(), meshMetadata.indices.Ptr(), &ret);
+			triangleIndices = clCreateBuffer(clContext, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, sizeof(uint32) * meshMetadata.indices.Count(), meshMetadata.indices.Ptr(), &ret);
 			if (!CL_CHECK_RET_VALUE(ret))
 				return false;
 
@@ -734,7 +741,7 @@ namespace SPH
 			if (!CL_CHECK_RET_VALUE(ret))
 				return false;
 
-			triangleHashMapSize = meshMetadata.hashMap.Count();
+			triangleHashMapSize = meshMetadata.GetHashMapSize();
 			triangleCount = _triangles.Count();
 		}
 		return true;
@@ -823,7 +830,9 @@ namespace SPH
 		                                                                     staticParticlesHashMap,
 		                                                                     deltaTime,
 		                                                                     particleBehaviourParametersBuffer,
-		                                                                     triangleCount,
+		                                                                     triangleHashMapSize,
+		                                                                     triangleHashMap,
+		                                                                     triangleIndices,
 		                                                                     triangles
 		);
 

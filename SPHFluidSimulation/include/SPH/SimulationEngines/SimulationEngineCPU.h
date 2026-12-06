@@ -38,6 +38,9 @@ namespace SPH
 
 		Array<uint32> particleMap;
 		Array<Graphics::BasicIndexedMesh::Triangle> triangles;
+		//Spatial hash of the triangles, see MeshMetadata
+		Array<uint32> triangleHashMap;
+		Array<uint32> triangleIndices;
 
 		ParticleBehaviourParameters particleBehaviourParameters;
 

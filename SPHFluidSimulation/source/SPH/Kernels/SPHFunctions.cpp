@@ -207,12 +207,25 @@ namespace SPH::Details
 	}
 	inline float CalculateTriangleForceAmplitude(float dist)
 	{
-		float t = 1 / dist - 1;
-		return t * t;
+		//A
+		//float t = 1 / dist - 1;
+		//return t * t * 50.0f;
+
+		//B
+		//return (1 - dist) * 2250.f;
+
+		//C
+		float t = 1.0f - dist * dist;
+		return t * t * 2250.f;
+	}
+	//Also used on the host, to put each triangle in every cell this close to it
+	float TriangleInteractionDistance()
+	{
+		return 1.0f;
 	}
 	inline Vec3f CalculateTriangleForce(const Vec3f point, const STRUCT Triangle triangle)
 	{
-		const float interactionDistance = 2.5f;		
+		const float interactionDistance = TriangleInteractionDistance();
 #ifdef CL_COMPILER
 		Vec3f vecToTriangle = ClosestPointOnTriangle(point, triangle.p1.xyz(), triangle.p2.xyz(), triangle.p3.xyz()) - point;
 #else
@@ -225,7 +238,7 @@ namespace SPH::Details
 		if (dist > interactionDistance)
 			return NEW_VEC3F(0, 0, 0);
 		
-		return forceDir * CalculateTriangleForceAmplitude(dist / interactionDistance) * 50;		
+		return forceDir * CalculateTriangleForceAmplitude(dist / interactionDistance);		
 	}
 
 #ifdef CL_COMPILER
@@ -519,8 +532,10 @@ namespace SPH::Details
 		CONSTANT HASH_TYPE* staticParticlesHashMap,
 		const float deltaTime,
 		CONSTANT STRUCT ParticleBehaviourParameters* parameters,
-		uint64 triangleCount,
-		CONSTANT STRUCT Triangle* triangles
+		uint64 triangleHashMapSize,
+		GLOBAL const uint32* triangleHashMap,
+		GLOBAL const uint32* triangleIndices,
+		GLOBAL const STRUCT Triangle* triangles
 	) {
 		STOP_EXTENSIVE_WORK_ITEMS(dynamicParticlesCount)
 		INITIALIZE_THREAD_ID();
@@ -638,8 +653,14 @@ namespace SPH::Details
 		particleForce += dynamicParticleViscosityForce;
 		particleForce += staticParticlePressureForce;
 		particleForce += staticParticleViscosityForce;
-		for (uintMem i = 0; i < triangleCount; ++i)
-			particleForce += CalculateTriangleForce(particlePosition, triangles[i]);
+		//Each triangle is stored in every cell within its interaction distance, so the particle's own cell is enough
+		if (triangleHashMapSize != 0)
+		{
+			uint32 triangleHash = GetHash(cell) % triangleHashMapSize;
+			uint32 endIndex = triangleHashMap[triangleHash + 1];
+			for (uint32 i = triangleHashMap[triangleHash]; i < endIndex; ++i)
+				particleForce += CalculateTriangleForce(particlePosition, triangles[triangleIndices[i]]);
+		}
 		Vec3f acceleration = particleForce / particleDensity + NEW_VEC3F(parameters->gravityX, parameters->gravityY, parameters->gravityZ);
 
 		//Integrate
