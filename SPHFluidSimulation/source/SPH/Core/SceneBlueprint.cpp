@@ -7,9 +7,9 @@
 
 namespace SPH
 {
-	static Map<String, std::function<ParticleSetBlueprint* ()>> particleSetBlueprintCreators = { {
-		{ "BoxShell", []() { return new BoxShellParticleParticleSetBlueprint(); }},
-		{ "FilledBox", []() { return new FilledBoxParticleSetBlueprint(); } }
+	static Map<String, std::function<Handle<ParticleSetBlueprint>()>> particleSetBlueprintCreators = { {
+		{ "BoxShell", []() { return Handle<BoxShellParticleParticleSetBlueprint>::Create(); }},
+		{ "FilledBox", []() { return Handle<FilledBoxParticleSetBlueprint>::Create(); } }
 	} };
 
 	static void GetJSONParticleBehaviourParameters(const nlohmann::json& json, ParticleBehaviourParameters& parameters)
@@ -31,7 +31,7 @@ namespace SPH
 			throw;
 		}
 	}
-	static void GetJSONParticleSetBlueprints(const nlohmann::json& json, Map<String, Array<ParticleSetBlueprint*>>& layers)
+	static void GetJSONParticleSetBlueprints(const nlohmann::json& json, Map<String, Array<Handle<ParticleSetBlueprint>>>& layers)
 	{
 		try
 		{
@@ -48,7 +48,7 @@ namespace SPH
 				}
 
 				auto layerIt = layers.Insert(layerName).iterator;
-				ParticleSetBlueprint*& particleSetBlueprint = *layerIt->value.AddBack();
+				Handle<ParticleSetBlueprint>& particleSetBlueprint = *layerIt->value.AddBack();
 
 				String particleSetBlueprintProperties = JSON::AsString(JSON::Expect<const nlohmann::json&>(jsonParticleSetBlueprint, "properties"));
 				particleSetBlueprint = particleSetBlueprintCreatorFunctionIt->value();
@@ -113,9 +113,10 @@ namespace SPH
 	}
 	SceneBlueprint::~SceneBlueprint()
 	{
-		for (auto& layer : layers)
-			for (auto& particleSetBlueprint : layer.value)
-				delete particleSetBlueprint;
+	}
+	void SceneBlueprint::Clear()
+	{
+		*this = SceneBlueprint{ };
 	}
 	Array<Vec3f> SceneBlueprint::GenerateLayerParticlePositions(StringView layerName)
 	{
@@ -137,7 +138,7 @@ namespace SPH
 
 		if (!file.IsOpen())
 		{
-			MarkAsInvalid();
+			Clear();
 			return false;
 		}
 
@@ -146,7 +147,7 @@ namespace SPH
 	}
 	bool SceneBlueprint::LoadScene(ReadSubStream& stream)
 	{
-		layers.Clear();
+		Clear();
 
 		try
 		{
@@ -167,22 +168,18 @@ namespace SPH
 		{
 			Debug::Logger::LogWarning("Client", "Failed to parse scene blueprint JSON with message: \n" + StringView(ex.what(), strlen(ex.what())));
 
-			MarkAsInvalid();
+			Clear();
 			return false;
 		}
 		catch (...)
 		{
 			Debug::Logger::LogWarning("Client", "Failed to parse scene blueprint JSON");
-			MarkAsInvalid();
+			Clear();
 			return false;
 		}
 
 
 		validScene = true;
 		return true;
-	}
-	void SceneBlueprint::MarkAsInvalid()
-	{
-		*this = {};
 	}
 }

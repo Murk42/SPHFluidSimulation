@@ -12,6 +12,29 @@ namespace SPH
 	class SimulationEngineGPU : public SimulationEngine
 	{
 	public:
+		//GPU stages of one simulation step, in execution order
+		enum class MeasurementType
+		{
+			UpdatePressure,
+			UpdateDynamics,
+			ClearHashMap,
+			ComputeHash,
+			PartialSum,
+			ComputeParticleMap,
+			COUNT
+		};
+		//All times are in nanoseconds and summed over every profiled step/update; divide by stepCount/updateCount for averages
+		struct ProfilingReport
+		{
+			uint64 stageTime[static_cast<uintMem>(MeasurementType::COUNT)] = { };
+			//GPU time span from the start of the first stage to the end of the last stage of an update. Minus the stage times it gives idle/launch/lock overhead
+			uint64 updateTime = 0;
+			uintMem stepCount = 0;
+			uintMem updateCount = 0;
+
+			uint64 GetStageTime(MeasurementType type) const { return stageTime[static_cast<uintMem>(type)]; }
+		};
+
 		SimulationEngineGPU(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue);
 		~SimulationEngineGPU();
 
@@ -24,7 +47,17 @@ namespace SPH
 		ParticleBufferManager* GetStaticParticlesBufferManager() override { return staticParticlesBufferManager; }
 
 		float GetSimulationTime() override { return simulationTime; }
+
+		void StartProfiling();
+		//Returns the sum of all reports since the last call and clears them
+		ProfilingReport GetSummarizedProfilingReport(bool waitForQueued);
+		void StopProfiling();
+
+		uintMem GetProcessorsCount() const;
+		u8String GetDeviceName() const;
 	private:
+		struct QueuedProfilingData;
+
 		ParticleBufferManager* dynamicParticlesBufferManager = nullptr;
 		ParticleBufferManager* staticParticlesBufferManager = nullptr;
 
@@ -60,6 +93,10 @@ namespace SPH
 
 		float simulationTime = 0;
 
+		bool profiling;
+		Queue<QueuedProfilingData> queuedProfilingData;
+		Array<ProfilingReport> profilingReports;
+
 #pragma region		
 		Array<StaticParticle> debugStaticParticlesArray;
 		Array<uint32> debugStaticHashMapArray;
@@ -88,7 +125,7 @@ namespace SPH
 		bool InitializeDynamicParticles(SceneBlueprint& scene);
 		bool InitializeMesh(SceneBlueprint& scene);
 
-
+		void ProcessSimulationStepProfilingData();
 
 
 		void EnqueueInclusiveScanKernels(ArrayView<cl_event> waitEvents, cl_event* finishedEvent) const;

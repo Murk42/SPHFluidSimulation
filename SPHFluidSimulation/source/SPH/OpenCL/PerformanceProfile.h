@@ -14,7 +14,7 @@ namespace SPH
 	struct PendingMeasurement
 	{
 		String name;
-		cl_event event;
+		cl::Event event;
 	};
 
 	template<uintMem MaxMeasurements>
@@ -47,8 +47,7 @@ namespace SPH
 			return;
 		}
 
-		pendingMeasurements[pendingMeasurmentsCount++] = { name, event };
-		CL_CALL(clRetainEvent(event));
+		pendingMeasurements[pendingMeasurmentsCount++] = { name, cl::Event(event, true) };
 	}
 
 	template<uintMem MaxMeasurements>
@@ -60,15 +59,12 @@ namespace SPH
 		{
 			measurements[i].name = std::move(pendingMeasurements[i].name);
 
-			CL_CALL(clWaitForEvents(1, &pendingMeasurements[i].event), {});
+			pendingMeasurements[i].event.wait();
 
-			CL_CALL(clGetEventProfilingInfo(pendingMeasurements[i].event, CL_PROFILING_COMMAND_QUEUED, sizeof(uint64), &measurements[i].queuedTime, nullptr), {});
-			CL_CALL(clGetEventProfilingInfo(pendingMeasurements[i].event, CL_PROFILING_COMMAND_SUBMIT, sizeof(uint64), &measurements[i].submitTime, nullptr), {});
-			CL_CALL(clGetEventProfilingInfo(pendingMeasurements[i].event, CL_PROFILING_COMMAND_START, sizeof(uint64), &measurements[i].startTime, nullptr), {});
-			CL_CALL(clGetEventProfilingInfo(pendingMeasurements[i].event, CL_PROFILING_COMMAND_END, sizeof(uint64), &measurements[i].endTime, nullptr), {});
-
-			CL_CALL(clReleaseEvent(pendingMeasurements[i].event), {});
-			pendingMeasurements[i].event = NULL;
+			CL_CHECK_RET_VALUE(pendingMeasurements[i].event.getProfilingInfo(CL_PROFILING_COMMAND_QUEUED, &measurements[i].queuedTime));
+			CL_CHECK_RET_VALUE(pendingMeasurements[i].event.getProfilingInfo(CL_PROFILING_COMMAND_SUBMIT, &measurements[i].submitTime));
+			CL_CHECK_RET_VALUE(pendingMeasurements[i].event.getProfilingInfo(CL_PROFILING_COMMAND_START, &measurements[i].startTime));
+			CL_CHECK_RET_VALUE(pendingMeasurements[i].event.getProfilingInfo(CL_PROFILING_COMMAND_END, &measurements[i].endTime));
 		}
 
 		pendingMeasurmentsCount = 0;

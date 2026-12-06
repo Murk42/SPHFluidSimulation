@@ -7,7 +7,7 @@
         "spawnVolumeSize": [ 8, 8, 8 ],
         "spawnVolumeOffset": [ -4, -1, -4 ],
         "particlesPerUnit": 20,
-        "randomOffsetIntensity": 0
+        "randomOffsetIntensity": 0.4
       }
     }
   ],

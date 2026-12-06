@@ -8,6 +8,8 @@ public:
 	Graphics::OpenGL::GraphicsContext_OpenGL graphicsContext;
 	OpenCLContext computeContext;
 
+	UI::Engine UIEngine{ window };
+
 	MainThread();
 
 	void Run() override;

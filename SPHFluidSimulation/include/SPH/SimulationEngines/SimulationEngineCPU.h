@@ -22,6 +22,9 @@ namespace SPH
 		ParticleBufferManager* GetStaticParticlesBufferManager() override { return staticParticlesBufferManager; }
 
 		float GetSimulationTime() override { return simulationTime; }
+
+		u8String GetDeviceName() const;
+		uintMem GetThreadCount() const;
 	private:
 		ParticleBufferManager* dynamicParticlesBufferManager;
 		ParticleBufferManager* staticParticlesBufferManager;

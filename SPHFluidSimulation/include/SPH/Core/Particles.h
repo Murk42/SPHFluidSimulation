@@ -1,6 +1,7 @@
 #pragma once
 #include "BlazeEngine/Core/BlazeEngineCoreDefines.h"
 #include "BlazeEngine/Core/Math/Vector.h"
+#include <cstddef>
 
 using namespace Blaze;
 
@@ -39,4 +40,9 @@ namespace SPH
 		float selfDensity = 0.0f;
 		float smoothingKernelConstant = 0.0f;
 	};
+
+	// These structs are duplicated for the kernels in source/SPH/Kernels/SPHFunctions.cpp, which pins the same numbers.
+	static_assert(sizeof(DynamicParticle) == 32 && offsetof(DynamicParticle, velocity) == 16, "DynamicParticle layout changed, update SPHFunctions.cpp");
+	static_assert(sizeof(StaticParticle) == 16, "StaticParticle layout changed, update SPHFunctions.cpp");
+	static_assert(sizeof(ParticleBehaviourParameters) == 44, "ParticleBehaviourParameters layout changed, update SPHFunctions.cpp");
 }

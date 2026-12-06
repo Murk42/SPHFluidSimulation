@@ -55,11 +55,6 @@ namespace SPH
 
 			TypeGroup<TransformToKernelArgType<Args>...>::ForEach([&]<typename T, uintMem index>() -> bool
 			{
-				uintMem typeNameSize = 0;
-				clGetKernelArgInfo(kernel, index, CL_KERNEL_ARG_TYPE_NAME, 0, nullptr, &typeNameSize);
-				String typeName{ typeNameSize };
-				clGetKernelArgInfo(kernel, index, CL_KERNEL_ARG_TYPE_NAME, typeName.Count(), typeName.Ptr(), &typeNameSize);
-
 				cl_int ret = clSetKernelArg(kernel, index, sizeof(T), &ref.GetValueByIndex<index>());
 				if (ret != 0)
 				{
@@ -69,6 +64,22 @@ namespace SPH
 				}
 				return true;
 			});
+		}
+	};
+
+	//Finished events of every stage of every step of one update
+	struct SimulationEngineGPU::QueuedProfilingData
+	{
+		struct StepEvents
+		{
+			cl::Event events[static_cast<uintMem>(MeasurementType::COUNT)];
+		};
+
+		Array<StepEvents> steps;
+
+		void RecordEvent(MeasurementType type, cl_event event)
+		{
+			steps.Last().events[static_cast<uintMem>(type)] = cl::Event(event, true);
 		}
 	};
 
@@ -143,6 +154,10 @@ namespace SPH
 
 		simulationTime = 0;
 
+		profiling = false;
+		queuedProfilingData.Clear();
+		profilingReports.Clear();
+
 		initialized = false;
 	}
 
@@ -178,16 +193,27 @@ namespace SPH
 		if (dynamicParticlesBufferManager->GetParticleCount() == 0)
 			return;
 
-		Array<PerformanceProfile<20>> performanceProfiles{ simulationStepCount };
+		QueuedProfilingData* stepProfilingData = nullptr;
+
+		if (profiling)
+		{
+			if (queuedProfilingData.ReservedCount() == queuedProfilingData.Count())
+				ProcessSimulationStepProfilingData();
+			queuedProfilingData.Push();
+			stepProfilingData = &queuedProfilingData.Back();
+		}
 
 		cl::Event staticParticlesReadStartEvent;
 		auto staticParticlesLockGuard = staticParticlesBufferManager->LockRead(&staticParticlesReadStartEvent());
 		auto staticParticles = static_cast<cl_mem>(staticParticlesLockGuard.GetResource());
+		
 
 		cl::Event updateEndEvent;
 
 		for (uint i = 0; i < simulationStepCount; ++i)
 		{
+			if (stepProfilingData) stepProfilingData->steps.AddBack();
+
 			cl::Event readLockAcquiredEvent;
 			auto inputParticlesLockGuard = dynamicParticlesBufferManager->LockRead(&readLockAcquiredEvent);
 			cl_mem inputParticles = static_cast<cl_mem>(inputParticlesLockGuard.GetResource());
@@ -205,13 +231,11 @@ namespace SPH
 
 			cl::Event updatePressureFinishedEvent;
 			EnqueueUpdateParticlesPressureKernel(inputParticles, outputParticles, staticParticles, EventWaitArray<3>{ readLockAcquiredEvent, writeLockAcquiredEvent, staticParticlesReadStartEvent  }, & updatePressureFinishedEvent());
-
-			performanceProfiles[i].AddPendingMeasurement("Update particle pressure kernel", updatePressureFinishedEvent());
+			if (stepProfilingData) stepProfilingData->RecordEvent(MeasurementType::UpdatePressure, updatePressureFinishedEvent());
 
 			cl::Event updateDynamicsFinishedEvent;
 			EnqueueUpdateParticlesDynamicsKernel(inputParticles, outputParticles, staticParticles, deltaTime, { &updatePressureFinishedEvent(), 1 }, &updateDynamicsFinishedEvent());
-
-			performanceProfiles[i].AddPendingMeasurement("Update particle dynamics kernel", updateDynamicsFinishedEvent());
+			if (stepProfilingData) stepProfilingData->RecordEvent(MeasurementType::UpdateDynamics, updateDynamicsFinishedEvent());
 
 			inputParticlesLockGuard.Unlock({ (void**)&updateDynamicsFinishedEvent(), 1 });
 
@@ -222,13 +246,11 @@ namespace SPH
 			cl::Event clearHashMapFinishedEvent;
 			uint32 zeroPattern = 0;
 			CL_CALL(clEnqueueFillBuffer(clCommandQueue, dynamicParticlesHashMap, &zeroPattern, sizeof(zeroPattern), 0, dynamicParticlesHashMapSize * sizeof(zeroPattern), 1, &updateDynamicsFinishedEvent(), &clearHashMapFinishedEvent()));
-
-			performanceProfiles[i].AddPendingMeasurement("Clear hash map", clearHashMapFinishedEvent());
+			if (stepProfilingData) stepProfilingData->RecordEvent(MeasurementType::ClearHashMap, clearHashMapFinishedEvent());
 
 			cl::Event incrementHashMapEventFinished;
 			kernels.EnqueueComputeDynamicParticlesHashAndPrepareHashMapKernel(dynamicParticlesHashMap, dynamicParticlesHashMapSize, outputParticles, dynamicParticlesBufferManager->GetParticleCount(), particleBehaviourParameters.maxInteractionDistance, { &clearHashMapFinishedEvent(), 1 }, &incrementHashMapEventFinished());
-
-			performanceProfiles[i].AddPendingMeasurement("Increment hash map kernel", incrementHashMapEventFinished());
+			if (stepProfilingData) stepProfilingData->RecordEvent(MeasurementType::ComputeHash, incrementHashMapEventFinished());
 
 #ifdef DEBUG_BUFFERS_GPU
 			CL_CALL(clFinish(clCommandQueue));
@@ -239,6 +261,7 @@ namespace SPH
 
 			cl::Event partialSumFinishedEvent;
 			kernels.EnqueueInclusiveScanKernels(dynamicParticlesHashMap, dynamicParticlesHashMapSize, dynamicParticlesHashMapGroupSize, { &incrementHashMapEventFinished(), 1 }, &partialSumFinishedEvent());
+			if (stepProfilingData) stepProfilingData->RecordEvent(MeasurementType::PartialSum, partialSumFinishedEvent());
 
 #ifdef DEBUG_BUFFERS_GPU
 			CL_CALL(clFinish(clCommandQueue));
@@ -248,7 +271,7 @@ namespace SPH
 			cl::Event computeParticleMapFinishedEvent;
 			if (reorderElapsedTime > reorderTimeInterval)
 			{
-				reorderElapsedTime -= reorderTimeInterval;
+				reorderElapsedTime = fmod(reorderElapsedTime, reorderTimeInterval);
 
 				dynamicParticlesBufferManager->Advance();
 
@@ -269,21 +292,19 @@ namespace SPH
 			{
 				kernels.EnqueueFillDynamicParticleMapAndFinishHashMapKernel(particleMapBuffer, dynamicParticlesHashMap, outputParticles, dynamicParticlesBufferManager->GetParticleCount(), { &partialSumFinishedEvent(), 1 }, &computeParticleMapFinishedEvent());
 			}
-			partialSumFinishedEvent = cl::Event();
-
-			performanceProfiles[i].AddPendingMeasurement("Compute particle map kernel", computeParticleMapFinishedEvent());
+			if (stepProfilingData) stepProfilingData->RecordEvent(MeasurementType::ComputeParticleMap, computeParticleMapFinishedEvent());
 
 #ifdef DEBUG_BUFFERS_GPU
 			DebugDynamicParticleHashAndParticleMap(clCommandQueue, debugParticlesArray, debugHashMapArray, debugParticleMapArray, outputParticles, dynamicParticlesHashMap, particleMapBuffer);
 #endif
 			outputParticlesLockGuard.Unlock({ (void**)&computeParticleMapFinishedEvent(), 1 });
 
-			reorderElapsedTime += deltaTime;
-
 			if (i == simulationStepCount - 1)
 				updateEndEvent = std::move(computeParticleMapFinishedEvent);
 			else
 				computeParticleMapFinishedEvent = cl::Event();
+
+			reorderElapsedTime += deltaTime;
 		}
 
 		//TODO make the unlock acquire the event
@@ -291,6 +312,56 @@ namespace SPH
 		updateEndEvent = cl::Event();
 
 		simulationTime += deltaTime * simulationStepCount;		
+	}
+	void SimulationEngineGPU::StartProfiling()
+	{
+		profiling = true;
+		queuedProfilingData.ReserveExactly(dynamicParticlesBufferManager->GetBufferCount());
+		profilingReports.Clear();
+	}
+	SimulationEngineGPU::ProfilingReport SimulationEngineGPU::GetSummarizedProfilingReport(bool waitForQueued)
+	{
+		if (!profiling)
+			return { };
+
+		if (waitForQueued)
+		{
+			while (!queuedProfilingData.Empty())
+				ProcessSimulationStepProfilingData();
+		}
+
+		ProfilingReport report;
+
+		for (auto& profilingReport : profilingReports)
+		{
+			for (uintMem i = 0; i < static_cast<uintMem>(MeasurementType::COUNT); ++i)
+				report.stageTime[i] += profilingReport.stageTime[i];
+
+			report.updateTime += profilingReport.updateTime;
+			report.stepCount += profilingReport.stepCount;
+			report.updateCount += profilingReport.updateCount;
+		}
+
+		profilingReports.Clear();
+		queuedProfilingData.ReserveExactly(dynamicParticlesBufferManager->GetBufferCount());
+
+		return report;
+	}
+	void SimulationEngineGPU::StopProfiling()
+	{
+		profiling = false;
+		queuedProfilingData.Clear();
+		profilingReports.Clear();
+	}
+	uintMem SimulationEngineGPU::GetProcessorsCount() const
+	{
+		auto value = cl::Device(clDevice).getInfo<CL_DEVICE_MAX_COMPUTE_UNITS>();
+		return static_cast<uintMem>(value);
+	}
+	u8String SimulationEngineGPU::GetDeviceName() const
+	{
+		auto name = cl::Device(clDevice).getInfo<CL_DEVICE_NAME>();
+		return u8String(name.data(), name.size());
 	}
 	bool SimulationEngineGPU::CheckKernelFeatures()
 	{
@@ -349,7 +420,7 @@ namespace SPH
 		cl_command_queue_properties commandQueueProperties;
 		clGetCommandQueueInfo(clCommandQueue, CL_QUEUE_PROPERTIES, sizeof(commandQueueProperties), &commandQueueProperties, nullptr);
 
-		if (!bool(commandQueueProperties | CL_QUEUE_PROFILING_ENABLE))
+		if (!static_cast<bool>(commandQueueProperties & CL_QUEUE_PROFILING_ENABLE))
 		{
 			Debug::Logger::LogError("Library SPH", "A command queue supplied to a GPU system must have the property CL_QUEUE_PROFILING_ENABLE set");
 			return false;
@@ -381,7 +452,7 @@ namespace SPH
 	{
 		cl_int ret{ };
 		uint32 pattern0 = 0;
-		uint32 patternCount = staticParticleCount;
+		uint32 patternCount = static_cast<uint32>(staticParticleCount);
 
 		cl::Event fillHashMapFinishedEvent1;
 		ret = clEnqueueFillBuffer(
@@ -473,7 +544,7 @@ namespace SPH
 	{
 		cl_int ret;
 		uint32 pattern0 = 0;
-		uint32 patternCount = dynamicParticlesCount;
+		uint32 patternCount = static_cast<uint32>(dynamicParticlesCount);
 
 		cl::Event fillHashMapFinishedEvent1;
 		ret = clEnqueueFillBuffer(clCommandQueue, dynamicParticlesHashMap, &pattern0, sizeof(uint32), 0, dynamicParticlesHashMapSize * sizeof(uint32), 0, nullptr, &fillHashMapFinishedEvent1());
@@ -635,9 +706,9 @@ namespace SPH
 		auto _triangles = GetOpenCLTriangles(mesh);
 		if (_triangles.Empty())
 		{
-			triangleHashMap = NULL;
-			triangleIndices = NULL;
-			triangles = NULL;
+			triangleHashMap = nullptr;
+			triangleIndices = nullptr;
+			triangles = nullptr;
 
 			triangleCount = 0;
 			triangleHashMapSize = 0;
@@ -667,6 +738,55 @@ namespace SPH
 			triangleCount = _triangles.Count();
 		}
 		return true;
+	}
+	void SimulationEngineGPU::ProcessSimulationStepProfilingData()
+	{
+		auto profilingData = queuedProfilingData.Pop();
+
+		constexpr uintMem stageCount = static_cast<uintMem>(MeasurementType::COUNT);
+
+		ProfilingReport report;
+		uint64 updateStart = UINT64_MAX;
+		uint64 updateEnd = 0;
+
+		for (auto& step : profilingData.steps)
+		{
+			uint64 start[stageCount];
+			uint64 end[stageCount];
+
+			// Profiling info is only available once the command completes, and a failed query leaves the value undefined, so skip steps that can't be fully read
+			bool valid = true;
+			for (uintMem i = 0; i < stageCount && valid; ++i)
+			{
+				auto& event = step.events[i];
+				valid = event() != nullptr &&
+					event.wait() == CL_SUCCESS &&
+					event.getProfilingInfo(CL_PROFILING_COMMAND_START, &start[i]) == CL_SUCCESS &&
+					event.getProfilingInfo(CL_PROFILING_COMMAND_END, &end[i]) == CL_SUCCESS &&
+					start[i] != 0 && end[i] >= start[i];
+			}
+
+			if (!valid)
+				continue;
+
+			// The scan is several kernels and its event covers only the last one, so time it from the end of the stage it waits on
+			start[static_cast<uintMem>(MeasurementType::PartialSum)] = end[static_cast<uintMem>(MeasurementType::ComputeHash)];
+
+			for (uintMem i = 0; i < stageCount; ++i)
+				report.stageTime[i] += end[i] - start[i];
+
+			updateStart = std::min(updateStart, start[0]);
+			updateEnd = std::max(updateEnd, end[stageCount - 1]);
+			++report.stepCount;
+		}
+
+		if (report.stepCount != 0)
+		{
+			report.updateTime = updateEnd - updateStart;
+			report.updateCount = 1;
+		}
+
+		profilingReports.AddBack(report);
 	}
 	void SimulationEngineGPU::EnqueueUpdateParticlesPressureKernel(cl_mem inputParticles, cl_mem outputParticles, cl_mem staticParticles, const ArrayView<cl_event>& waitEvents, cl_event* finishedEvent) const
 	{

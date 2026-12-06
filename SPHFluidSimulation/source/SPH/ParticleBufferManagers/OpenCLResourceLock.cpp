@@ -35,7 +35,7 @@ namespace SPH
 		{
 			cl_int status;
 
-			CL_CALL(clGetEventInfo(event, CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(cl_int), &status, NULL), false);
+			CL_CALL(clGetEventInfo(event, CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof(cl_int), &status, nullptr), false);
 
 			if (status != CL_COMPLETE)
 			{
@@ -81,7 +81,7 @@ namespace SPH
 		lockState = 1;
 
 		if (writeLockFinishedSignalEvents.Empty())		
-			*signalEvent = NULL;		
+			*signalEvent = nullptr;		
 		else
 		{
 			CL_CALL(clEnqueueBarrierWithWaitList(commandQueue, (cl_uint)writeLockFinishedSignalEvents.Count(), writeLockFinishedSignalEvents.Ptr(), signalEvent));
@@ -101,7 +101,7 @@ namespace SPH
 
 		if (readLockFinishedSignalEvents.Empty())
 			if (writeLockFinishedSignalEvents.Empty())
-				*signalEvent = NULL;
+				*signalEvent = nullptr;
 			else
 			{
 				CL_CALL(clEnqueueBarrierWithWaitList(commandQueue, (cl_uint)writeLockFinishedSignalEvents.Count(), writeLockFinishedSignalEvents.Ptr(), signalEvent));

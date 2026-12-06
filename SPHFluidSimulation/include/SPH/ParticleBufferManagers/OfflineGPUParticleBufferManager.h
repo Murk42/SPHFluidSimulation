@@ -33,6 +33,8 @@ namespace SPH
 
 			ResourceLockGuard LockRead(cl_event* signalEvent);
 			ResourceLockGuard LockWrite(cl_event* signalEvent);
+			//Waits for all lock events of this buffer
+			void Flush();
 		private:
 			OpenCLLock lock;
 			cl_mem buffer;

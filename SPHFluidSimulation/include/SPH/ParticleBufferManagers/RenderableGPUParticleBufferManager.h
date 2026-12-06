@@ -132,8 +132,11 @@ namespace SPH
 			ResourceLockGuard LockForRendering(Graphics::OpenGL::ImmutableMappedGraphicsBuffer& bufferGL, uintMem bufferSize);
 
 			void PrepareForRendering(Graphics::OpenGL::ImmutableMappedGraphicsBuffer& bufferGL, uintMem bufferSize);
+			//Waits for every pending operation on this buffer: the copy for rendering and all lock events
+			void Flush(Graphics::OpenGL::ImmutableMappedGraphicsBuffer& bufferGL);
 		private:
 			bool copyRequiredForRendering;
+			// Raw handles so this public header doesn't need the OpenCL headers; released by hand in the .cpp
 			cl_event copyForRenderingFinishedEvent;
 			cl_mem buffer;
 			OpenCLLock lock;

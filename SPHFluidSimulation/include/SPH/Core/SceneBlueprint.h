@@ -10,7 +10,11 @@ namespace SPH
 	{
 	public:
 		SceneBlueprint();
+		SceneBlueprint(const SceneBlueprint&) = default;
+		SceneBlueprint(SceneBlueprint&&) noexcept = default;
 		~SceneBlueprint();
+
+		void Clear();
 
 		bool LoadScene(const Path& path);
 		bool LoadScene(ReadSubStream& stream);
@@ -49,12 +53,13 @@ namespace SPH
 				index += blueprint->GetParticleCount();
 			}
 		}
+
+		SceneBlueprint& operator=(const SceneBlueprint&) = delete;
+		SceneBlueprint& operator=(SceneBlueprint&&) noexcept = default;
 	private:
 		bool validScene;
 		ParticleSimulationParameters systemParameters;
-		Map<String, Array<ParticleSetBlueprint*>> layers;
+		Map<String, Array<Handle<ParticleSetBlueprint>>> layers;
 		Graphics::BasicIndexedMesh mesh;
-
-		void MarkAsInvalid();
 	};
 }

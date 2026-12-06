@@ -30,7 +30,7 @@ public:
 
 	}
 
-	SPH::SimulationEngine& GetSimulationEngine() override
+	SPH::SimulationEngineCPU& GetSimulationEngine() override
 	{
 		return engine;
 	}
@@ -85,7 +85,7 @@ public:
 
 	}
 
-	SPH::SimulationEngine& GetSimulationEngine() override
+	SPH::SimulationEngineGPU& GetSimulationEngine() override
 	{
 		return engine;
 	}
@@ -113,22 +113,14 @@ public:
 	}
 };
 
-SimulationVisualisationLayer::SimulationVisualisationLayer(OpenCLContext& clContext, Graphics::OpenGL::RenderWindow_OpenGL& window) :
+SimulationVisualisationLayer::SimulationVisualisationLayer(OpenCLContext& clContext, Graphics::OpenGL::RenderWindow_OpenGL& window, UI::Engine& UIEngine) :
 	clContext(clContext), 
 	clCommandQueue(clContext.GetCommandQueue(true, true)),
 	graphicsContext(*window.GetGraphicsContext()), 
 	window(window), 
+	UIEngine(UIEngine),
 	currentSimulationIndex(0)
 {
-	ResourceRef<UI::FontFace> fontFace = resourceManager.LoadResource<UI::FontFace>("assets/fonts/Hack-Regular.ttf", 0);
-	auto fontDataResolver = UIEngine.GetFontManager().AddFontFace("default", fontFace);
-	fontDataResolver->SetAtlasSizes({ 16, 32, 64 });
-
-	UIEngine.GetStyleManager().AddStyle("default32", UI::TextStyle{ fontDataResolver, 32 });
-	UIEngine.GetStyleManager().AddStyle("default16", UI::TextStyle{ fontDataResolver, 16 });
-	UIEngine.GetStyleManager().AddStyle("default12", UI::TextStyle{ fontDataResolver, 12 });
-	UIEngine.GetStyleManager().AddStyle("controls12", UI::TextStyle{ fontDataResolver, 12, 0xf5f5f580_rgba });
-
 	particleRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
 	basicMeshRenderer.SetProjectionMatrix(Mat4f::PerspectiveProjection(120 * Math::PI / 180, (float)window.GetSize().x / window.GetSize().y, 0.1, 1000));
 	basicMeshRenderer.SetShadingOptions(Vec3f(0, -1, 0), 0xffffff_rgb);
@@ -141,6 +133,8 @@ SimulationVisualisationLayer::SimulationVisualisationLayer(OpenCLContext& clCont
 	InitializeSystemAndSetAsCurrent(1);
 
 	cameraControls.SetAsTargetNode(&UIScreen.cameraMouseFocusNode);
+
+	
 }
 
 SimulationVisualisationLayer::~SimulationVisualisationLayer()
@@ -152,16 +146,11 @@ void SimulationVisualisationLayer::Update()
 	float dt = frameStopwatch.Reset();
 	float simulationDeltaTime = 0.01f;
 	uintMem simulationStepsPerUpdate = 1;
-	float simulationExecutionTime = 0;
 
 	if (runSimulation || stepSimulation)
 	{
 		if (currentSimulation != nullptr)
-		{
-			Stopwatch simulationStopwatch;
 			currentSimulation->Update(simulationDeltaTime, simulationStepsPerUpdate);
-			simulationExecutionTime = static_cast<float>(simulationStopwatch.GetTime());
-		}
 
 		stepSimulation = false;
 	}
@@ -172,11 +161,15 @@ void SimulationVisualisationLayer::Update()
 		FPS = FPSCount;
 		FPSStopwatch.Reset();
 		FPSCount = 0;
+
+		// Once per second, so the report averages a full second of updates and stays readable
+		if (currentSimulation != nullptr)
+			UIScreen.SetProfilingInfo(&currentSimulation->GetSimulationEngine());
 	}
 
 	UIEngine.Update();
 
-	UIScreen.UpdateSimulationExecutionInfo(simulationStepsPerUpdate, simulationDeltaTime, simulationExecutionTime, FPS);
+	UIScreen.SetExecutionInfo(simulationStepsPerUpdate, simulationDeltaTime, FPS);
 
 	cameraControls.Update();
 
@@ -283,7 +276,6 @@ Input::EventProcessedState SimulationVisualisationLayer::OnEvent(const Input::Ge
 void SimulationVisualisationLayer::LoadScene()
 {
 	simulationSceneBlueprint.LoadScene("assets/simulationScenes/triangleTestScene.json");
-
 }
 
 void SimulationVisualisationLayer::InitializeSystemAndSetAsCurrent(uintMem index)
@@ -292,7 +284,11 @@ void SimulationVisualisationLayer::InitializeSystemAndSetAsCurrent(uintMem index
 
 	currentSimulation = simulations[index]();
 
-	UIScreen.UpdateSimulationEngineInfo(currentSimulation != nullptr ? &currentSimulation->GetSimulationEngine() : nullptr);
+	UIScreen.SetEngineInfo(currentSimulation != nullptr ? &currentSimulation->GetSimulationEngine() : nullptr);
+	UIScreen.SetSimulationInfo(currentSimulation != nullptr ? &currentSimulation->GetSimulationEngine() : nullptr);
+
+	if (auto sim = dynamic_cast<GPUSimulation*>(currentSimulation.Ptr()))
+		sim->GetSimulationEngine().StartProfiling();
 }
 
 void SimulationVisualisationLayer::WindowResized(const Window::ResizedEvent& event)

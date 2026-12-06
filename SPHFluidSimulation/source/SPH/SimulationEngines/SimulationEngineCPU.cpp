@@ -3,10 +3,13 @@
 #include "SPH/SimulationEngines/SimulationEngineCPU.h"
 #include "SPH/kernels/SPHFunctions.h"
 
-#define DEBUG_BUFFERS_CPU
+//#define DEBUG_BUFFERS_CPU
 
 namespace SPH
 {
+	// The update kernel reinterprets the mesh triangles as SPH::Triangle (3 x Vec3f)
+	static_assert(sizeof(Graphics::BasicIndexedMesh::Triangle) == 36, "BasicIndexedMesh::Triangle no longer matches SPH::Triangle in SPHFunctions.cpp");
+
 	struct CalculateHashAndParticleMapTask
 	{
 		ParticleBufferManager& particleBufferManager;
@@ -40,7 +43,8 @@ namespace SPH
 		uint simulationSteps;
 		float dt;
 
-		bool reorderParticles;
+		float reorderParticlesElapsedTime;
+		float reorderParticlesTimeInterval;
 
 		ResourceLockGuard inputParticlesLockGuard;
 		DynamicParticle* inputParticles;
@@ -269,7 +273,7 @@ namespace SPH
 
 				if (context.GetThreadIndex() != 0)
 				{
-					uintMem addition = task.hashMapGroupSums[context.GetThreadIndex() - 1];
+					uint32 addition = task.hashMapGroupSums[context.GetThreadIndex() - 1];
 					for (uintMem i = hashBegin; i < hashEnd; ++i)
 						task.dynamicParticlesHashMap[i] += addition;
 				}
@@ -277,17 +281,17 @@ namespace SPH
 
 			if (context.GetThreadIndex() == 0)
 			{
-				if (task.reorderParticles)
+				if (task.reorderParticlesElapsedTime > task.reorderParticlesTimeInterval)
 				{
 					task.dynamicParticlesBufferManager.Advance();
 					task.orderedParticlesLockGuard = task.dynamicParticlesBufferManager.LockWrite(nullptr);
-					task.orderedParticles = (DynamicParticle*)task.orderedParticlesLockGuard.GetResource();
+					task.orderedParticles = static_cast<DynamicParticle*>(task.orderedParticlesLockGuard.GetResource());
 				}
 			}
 
 			context.SyncThreads();
 
-			if (task.reorderParticles)
+			if (task.reorderParticlesElapsedTime > task.reorderParticlesTimeInterval)
 			{
 				for (uintMem i = begin; i < end; ++i)
 				{
@@ -320,8 +324,6 @@ namespace SPH
 			if (context.GetThreadIndex() == 0)
 			{
 #ifdef DEBUG_BUFFERS_CPU
-
-
 				SimulationEngine::DebugHashAndParticleMap<std::atomic_uint32_t>(
 					ArrayView<DynamicParticle>(task.orderedParticles ? task.orderedParticles : task.outputParticles, dynamicParticleCount),
 					task.dynamicParticlesHashMap,
@@ -332,12 +334,15 @@ namespace SPH
 				task.outputParticles = nullptr;
 				task.outputParticlesLockGuard.Unlock({});
 
-				if (task.reorderParticles)
+				if (task.reorderParticlesElapsedTime > task.reorderParticlesTimeInterval)
 				{
 					task.orderedParticles = nullptr;
 					task.orderedParticlesLockGuard.Unlock({});
 				}
 
+				task.reorderParticlesElapsedTime = fmod(task.reorderParticlesElapsedTime, task.reorderParticlesTimeInterval);
+
+				task.reorderParticlesElapsedTime += task.dt;
 			}
 		}
 
@@ -389,7 +394,7 @@ namespace SPH
 		reorderParticlesElapsedTime = 0.0f;
 		reorderParticlesTimeInterval = FLT_MAX;
 
-		parallelPartialSum = false;
+		parallelPartialSum = true;
 
 		simulationTime = 0;
 	}
@@ -439,7 +444,8 @@ namespace SPH
 			.hashMapGroupSums = hashMapGroupSums.Ptr(),
 			.simulationSteps = simulationSteps,
 			.dt = deltaTime,
-			.reorderParticles = reorderParticlesElapsedTime > reorderParticlesTimeInterval,
+			.reorderParticlesElapsedTime = reorderParticlesElapsedTime,
+			.reorderParticlesTimeInterval = reorderParticlesTimeInterval,
 			.inputParticlesLockGuard = ResourceLockGuard(),
 			.inputParticles = nullptr,
 			.outputParticlesLockGuard = ResourceLockGuard(),
@@ -452,10 +458,16 @@ namespace SPH
 		{
 			simulationTime += deltaTime * simulationSteps;
 
-			reorderParticlesElapsedTime += deltaTime;
-			if (reorderParticlesElapsedTime > reorderParticlesTimeInterval)
-				reorderParticlesElapsedTime = 0;
+			reorderParticlesElapsedTime = fmod(reorderParticlesElapsedTime + (simulationSteps - 1) * deltaTime, reorderParticlesTimeInterval) + deltaTime;
 		}
+	}
+	u8String SimulationEngineCPU::GetDeviceName() const
+	{
+		return "CPU";
+	}
+	uintMem SimulationEngineCPU::GetThreadCount() const
+	{
+		return threadManager.ThreadCount();
 	}
 	void SimulationEngineCPU::InitializeStaticParticles(SceneBlueprint& scene, ParticleBufferManager& staticParticlesBufferManager)
 	{

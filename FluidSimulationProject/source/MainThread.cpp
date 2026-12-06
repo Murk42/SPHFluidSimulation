@@ -13,7 +13,7 @@ MainThread::MainThread() :
 	computeContext(graphicsContext)
 {
 	window.SetHiddenFlag(false);
-	AddLayer<SimulationVisualisationLayer>(computeContext, window);
+	AddLayer<SimulationVisualisationLayer>(computeContext, window, UIEngine);
 
 }
 

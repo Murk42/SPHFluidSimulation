@@ -37,6 +37,7 @@ public:
 	OpenCLContext& clContext;
 	cl_command_queue clCommandQueue;
 	Graphics::OpenGL::RenderWindow_OpenGL& window;
+	UI::Engine& UIEngine;
 
 	ResourceManager resourceManager;
 
@@ -52,8 +53,7 @@ public:
 	SPH::ParticleRenderer particleRenderer{ graphicsContext };
 	Graphics::OpenGL::BasicIndexedMeshRenderer_OpenGL basicMeshRenderer{ graphicsContext };
 
-	UI::Engine UIEngine{ window };
-	SimVisUI UIScreen{ UIEngine, *this };
+	SimVisUI UIScreen{ UIEngine };
 
 	CameraControls cameraControls;
 
@@ -71,7 +71,7 @@ public:
 	uint FPS;
 	bool imagingMode = false;
 
-	SimulationVisualisationLayer(OpenCLContext& clContext, Graphics::OpenGL::RenderWindow_OpenGL& window);
+	SimulationVisualisationLayer(OpenCLContext& clContext, Graphics::OpenGL::RenderWindow_OpenGL& window, UI::Engine& UIEngine);
 	~SimulationVisualisationLayer();
 
 	void Update() override;

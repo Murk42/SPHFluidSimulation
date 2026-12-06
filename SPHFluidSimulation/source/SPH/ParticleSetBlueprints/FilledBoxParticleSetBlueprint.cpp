@@ -24,8 +24,8 @@ namespace SPH
 	{		
 		auto json = JSON::FromString(string);
 
-		properties.particlesPerUnit = JSON::Expect<uint32>(json, "particlesPerUnit");
-		properties.randomOffsetIntensity = JSON::Expect<uint32>(json, "randomOffsetIntensity");
+		properties.particlesPerUnit = JSON::Expect<float>(json, "particlesPerUnit");
+		properties.randomOffsetIntensity = JSON::Expect<float>(json, "randomOffsetIntensity");
 		properties.spawnVolumeOffset = JSON::Expect<Vec3f>(json, "spawnVolumeOffset");
 		properties.spawnVolumeSize = JSON::Expect<Vec3f>(json, "spawnVolumeSize");
 

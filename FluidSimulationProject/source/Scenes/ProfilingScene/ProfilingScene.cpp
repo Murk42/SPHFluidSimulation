@@ -209,14 +209,14 @@ void ProfilingScene::ProfileFinished()
 
 	output += "\n";
 
-	//for (uintMem i = 0; i < SPHSystems[systemIndex].profilingData.Count(); ++i)
+	//for (uintMem i = 0; i < SPHSystems[systemIndex].queuedProfilingData.Count(); ++i)
 	//{
 	//	for (auto& system : SPHSystems)
 	//	{
-	//		auto& profilingData = system.profilingData[i];
+	//		auto& queuedProfilingData = system.queuedProfilingData[i];
 	//
 	//		char buffer[256];
-	//		sprintf_s(buffer, "%12.3fms \0", profilingData.timePerStep_s * 1000);
+	//		sprintf_s(buffer, "%12.3fms \0", queuedProfilingData.timePerStep_s * 1000);
 	//		output += StringView(buffer, strlen(buffer));
 	//	}
 	//
@@ -226,19 +226,19 @@ void ProfilingScene::ProfileFinished()
 	//output += "\n";
 	//for (auto& system : SPHSystems)
 	//{
-	//	if (!system.profilingData.Empty() && system.profilingData.First().implementationSpecific.Empty())
+	//	if (!system.queuedProfilingData.Empty() && system.queuedProfilingData.First().implementationSpecific.Empty())
 	//		continue;
 	//
 	//	output += system.system.SystemImplementationName() + " specific measurements\n";
 	//
-	//	for (auto it = system.profilingData.First().implementationSpecific.FirstIterator(); it != system.profilingData.First().implementationSpecific.BehindIterator(); ++it)
+	//	for (auto it = system.queuedProfilingData.First().implementationSpecific.FirstIterator(); it != system.queuedProfilingData.First().implementationSpecific.BehindIterator(); ++it)
 	//		output += String(*it.GetKey()).Resize(29) + " ";
 	//
 	//	output += "\n";
 	//
-	//	for (auto& profilingData : system.profilingData)
+	//	for (auto& queuedProfilingData : system.queuedProfilingData)
 	//	{
-	//		for (auto it = profilingData.implementationSpecific.FirstIterator(); it != profilingData.implementationSpecific.BehindIterator(); ++it)
+	//		for (auto it = queuedProfilingData.implementationSpecific.FirstIterator(); it != queuedProfilingData.implementationSpecific.BehindIterator(); ++it)
 	//			if (const float* value = it.GetValue<float>())
 	//			{
 	//				char buffer[256];
@@ -256,7 +256,7 @@ void ProfilingScene::ProfileFinished()
 	profiles[profileIndex].outputFile.Close();
 
 	//for (auto& SPHSystem : SPHSystems)
-	//	SPHSystem.profilingData.Clear();
+	//	SPHSystem.queuedProfilingData.Clear();
 }
 void ProfilingScene::SystemFinished()
 {

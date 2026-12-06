@@ -40,13 +40,17 @@ class VectorRange
 public:
     class Iterator;
 
+    //Iterates x, then y, then z over [begin, end). An empty range on any axis yields nothing
     VectorRange(Vector<T, S> begin, Vector<T, S> end)
+        : _begin(begin), _end(end)
     {
-        
+        if (begin.x >= end.x || begin.y >= end.y || begin.z >= end.z)
+            _end = _begin;
     }
 
     Iterator Begin() const { return { _begin, _end, _begin }; }
-    Iterator End() const { return { _begin, _end, _end }; }
+    //Incrementing past the last cell wraps x and y back to begin and moves z to end
+    Iterator End() const { return { _begin, _end, _begin == _end ? _begin : Vector<T, S>(_begin.x, _begin.y, _end.z) }; }
 private:
     Vector<T, S> _begin, _end;
 };
@@ -78,10 +82,6 @@ public:
             return *this;
 
         it.y = begin.y;
-
-        if (it.z == end.z)
-            return *this;
-
         ++it.z;
 
         return *this;
@@ -106,7 +106,8 @@ auto end(const VectorRange<T, S>& range) { return range.End(); }
 template<TriangleType T>
 inline MeshMetadata::MeshMetadata(uintMem hashMapSize, float maxInteractionDistance, ArrayView<T> triangles)
 {
-    Array<Array<Index>> hashMapIndices { hashMapSize };
+    //Parentheses: braces would pick the initializer_list constructor and make one element
+    Array<Array<Index>> hashMapIndices(hashMapSize);
 
     uintMem indexCount = 0;
     for (uintMem i = 0; i < triangles.Count(); ++i)
@@ -118,12 +119,12 @@ inline MeshMetadata::MeshMetadata(uintMem hashMapSize, float maxInteractionDista
         Vec3f min = Math::Min(Math::Min(p1, p2), p3);
         Vec3f max = Math::Max(Math::Max(p1, p2), p3);
 
-        Vec3i32 minCell{ Math::Floor(min) / maxInteractionDistance - Vec3f(1.0f) };
-        Vec3i32 maxCell{ Math::Ceil(max) / maxInteractionDistance + Vec3f(1.0f) };
+        Vec3i32 minCell{ Math::Floor(min / maxInteractionDistance) - Vec3f(1.0f) };
+        Vec3i32 maxCell{ Math::Ceil(max / maxInteractionDistance) + Vec3f(1.0f) };
 
         for (const Vec3i pos : VectorRange { minCell, maxCell})
         {
-	        uint hash = SPH::SimulationEngine::GetHash(Vec3u(pos));
+	        uint hash = SPH::SimulationEngine::GetHash(Vec3u(pos)) % hashMapSize;
             hashMapIndices[hash].AddBack(i);
             ++indexCount;
         }

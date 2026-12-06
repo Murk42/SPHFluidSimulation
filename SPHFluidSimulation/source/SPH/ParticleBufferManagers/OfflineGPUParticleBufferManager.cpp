@@ -6,7 +6,7 @@
 namespace SPH
 {
 	OfflineGPUParticleBufferManager::OfflineGPUParticleBufferManager(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue)
-		: clContext(clContext), clDevice(clDevice), clCommandQueue(clCommandQueue), currentBuffer(0), bufferCL(NULL), particleSize(0), particleCount(0)
+		: clContext(clContext), clDevice(clDevice), clCommandQueue(clCommandQueue), currentBuffer(0), bufferCL(nullptr), particleSize(0), particleCount(0)
 	{
 	}
 	OfflineGPUParticleBufferManager::~OfflineGPUParticleBufferManager()
@@ -15,12 +15,14 @@ namespace SPH
 	}
 	void OfflineGPUParticleBufferManager::Clear()
 	{
+		//The buffers' locks must not be destroyed with GPU work still pending on them
+		FlushAllOperations();
 		buffers.Clear();
 
-		if (bufferCL != NULL)
+		if (bufferCL != nullptr)
 		{
 			CL_CALL(clReleaseMemObject(bufferCL));
-			bufferCL = NULL;
+			bufferCL = nullptr;
 		}
 
 		particleSize = 0;
@@ -57,7 +59,7 @@ namespace SPH
 		else
 		{
 			uint baseAddressAlign = 0;
-			CL_CALL(clGetDeviceInfo(clDevice, CL_DEVICE_MEM_BASE_ADDR_ALIGN, sizeof(uint), &baseAddressAlign, NULL));
+			CL_CALL(clGetDeviceInfo(clDevice, CL_DEVICE_MEM_BASE_ADDR_ALIGN, sizeof(uint), &baseAddressAlign, nullptr));
 			//Round up to a multiple of subBufferAlign
 			uintMem alignedBufferSize = (bufferSize + baseAddressAlign - 1) / baseAddressAlign * baseAddressAlign;
 
@@ -100,16 +102,18 @@ namespace SPH
 
 	void OfflineGPUParticleBufferManager::FlushAllOperations()
 	{
+		for (auto& buffer : buffers)
+			buffer.Flush();
 	}
 
 	OfflineGPUParticleBufferManager::ParticlesBuffer::ParticlesBuffer(cl_command_queue clCommandQueue)
-		: lock(clCommandQueue), buffer(NULL)
+		: lock(clCommandQueue), buffer(nullptr)
 	{
 
 	}
 	void OfflineGPUParticleBufferManager::ParticlesBuffer::CreateBuffer(cl_mem parentBuffer, uintMem offset, uintMem size)
 	{
-		if (buffer != NULL)
+		if (buffer != nullptr)
 		{
 			lock.WaitForReadToFinish();
 			lock.WaitForWriteToFinish();
@@ -117,7 +121,7 @@ namespace SPH
 			CL_CALL(clReleaseMemObject(buffer));
 		}
 
-		if (parentBuffer != NULL)
+		if (parentBuffer != nullptr)
 		{
 			cl_buffer_region region{
 					.origin = offset,
@@ -141,5 +145,10 @@ namespace SPH
 		return ResourceLockGuard([](ArrayView<void*> waitEvents, void* userData) {
 			((OpenCLLock*)userData)->UnlockWrite(ArrayView<cl_event>((cl_event*)waitEvents.Ptr(), waitEvents.Count()));
 			}, buffer, &lock);
+	}
+	void OfflineGPUParticleBufferManager::ParticlesBuffer::Flush()
+	{
+		lock.WaitForReadToFinish();
+		lock.WaitForWriteToFinish();
 	}
 }

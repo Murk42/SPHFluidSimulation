@@ -38,7 +38,7 @@ private:
 		SPH::ParticleBufferManager& dynamicParticleBufferSet;
 		SPH::ParticleBufferManager& staticParticleBufferSet;
 
-		//Array<SPH::SystemProfilingData> profilingData;
+		//Array<SPH::SystemProfilingData> queuedProfilingData;
 	};
 
 	OpenCLContext& clContext;

@@ -13,7 +13,7 @@ namespace SPH
 			: events{ }, count(0)
 		{
 			for (auto& event : events)
-				if (event != NULL)
+				if (event != nullptr)
 				{
 					if (count == MaxEvents)
 						Debug::Logger::LogFatal("SPH Library", "All events are exhausted");
@@ -25,7 +25,7 @@ namespace SPH
 			: events{ }, count(0)
 		{
 			for (auto& event : events)
-				if (event() != NULL)
+				if (event() != nullptr)
 				{
 					if (count == MaxEvents)
 						Debug::Logger::LogFatal("SPH Library", "All events are exhausted");
@@ -56,7 +56,7 @@ namespace SPH
 
 		inline operator cl_event* ()
 		{
-			while (count != MaxEvents && events[count] != NULL)
+			while (count != MaxEvents && events[count] != nullptr)
 				++count;
 
 			if (count == MaxEvents)
@@ -66,7 +66,7 @@ namespace SPH
 		}
 		inline operator ArrayView<cl_event>()
 		{
-			while (count != MaxEvents && events[count] != NULL)
+			while (count != MaxEvents && events[count] != nullptr)
 				++count;
 			return ArrayView<cl_event>(events, count);
 		}

@@ -28,7 +28,7 @@ namespace SPH
 
 	RenderableGPUParticleBufferManagerWithoutCLGLInterop::RenderableGPUParticleBufferManagerWithoutCLGLInterop(cl_context clContext, cl_device_id clDevice, cl_command_queue clCommandQueue)
 		: clContext(clContext), clDevice(clDevice), clCommandQueue(clCommandQueue),
-		currentBuffer(0), bufferCL(NULL), particleSize(0), particleCount(0), bufferGL(0)
+		currentBuffer(0), bufferCL(nullptr), particleSize(0), particleCount(0), bufferGL(0)
 	{
 	}
 	RenderableGPUParticleBufferManagerWithoutCLGLInterop::~RenderableGPUParticleBufferManagerWithoutCLGLInterop()
@@ -37,13 +37,15 @@ namespace SPH
 	}
 	void RenderableGPUParticleBufferManagerWithoutCLGLInterop::Clear()
 	{
+		//The buffers' locks must not be destroyed with GPU work still pending on them
+		FlushAllOperations();
 		buffers.Clear();
 		bufferGL.Release();
 
-		if (bufferCL != NULL)
+		if (bufferCL != nullptr)
 		{
 			CL_CALL(clReleaseMemObject(bufferCL));
-			bufferCL = NULL;
+			bufferCL = nullptr;
 		}
 
 		particleCount = 0;
@@ -121,62 +123,84 @@ namespace SPH
 	}
 	void RenderableGPUParticleBufferManagerWithoutCLGLInterop::FlushAllOperations()
 	{
-
+		for (auto& buffer : buffers)
+			buffer.Flush(bufferGL);
 	}
 	void RenderableGPUParticleBufferManagerWithoutCLGLInterop::CreateBuffers(void* particles)
 	{
+		cl_int ret{ };
 		const uintMem bufferSize = particleSize * particleCount;
 
-		//The OpenGL buffers aren't created so they need to be created
-		bufferGL = Graphics::OpenGL::ImmutableMappedGraphicsBuffer();
-		bufferGL.Allocate(particles, bufferSize, Graphics::OpenGL::GraphicsBufferMapAccessFlags::Write, Graphics::OpenGL::GraphicsBufferMapType::Temporary);
+		Graphics::OpenGL::ImmutableMappedGraphicsBuffer newBufferGL;
+		cl::Buffer newBufferCL;
+
+		newBufferGL.Allocate(particles, bufferSize, Graphics::OpenGL::GraphicsBufferMapAccessFlags::Write, Graphics::OpenGL::GraphicsBufferMapType::Temporary);
 
 		uintMem alignedBufferSize = bufferSize;
 		if (buffers.Count() == 1)
 		{
-			CL_CHECK_RET(bufferCL = clCreateBuffer(clContext, CL_MEM_READ_WRITE | (particles == nullptr ? 0 : CL_MEM_COPY_HOST_PTR), bufferSize, particles, &ret));
+			newBufferCL = clCreateBuffer(clContext, CL_MEM_READ_WRITE | (particles == nullptr ? 0 : CL_MEM_COPY_HOST_PTR), bufferSize, particles, &ret);
+			if (!CL_CHECK_RET_VALUE(ret))
+				return;
 		}
 		else
 		{
 			uint baseAddressAlign = 0;
-			CL_CALL(clGetDeviceInfo(clDevice, CL_DEVICE_MEM_BASE_ADDR_ALIGN, sizeof(uint), &baseAddressAlign, NULL));
+			ret = clGetDeviceInfo(clDevice, CL_DEVICE_MEM_BASE_ADDR_ALIGN, sizeof(uint), &baseAddressAlign, nullptr);
+			if (!CL_CHECK_RET_VALUE(ret))
+				return;
+
 			//Round up to a multiple of subBufferAlign
 			alignedBufferSize = (bufferSize + baseAddressAlign - 1) / baseAddressAlign * baseAddressAlign;
 
-			CL_CHECK_RET(bufferCL = clCreateBuffer(clContext, CL_MEM_READ_WRITE, (buffers.Count() - 1) * alignedBufferSize + bufferSize, nullptr, &ret));
+			newBufferCL = clCreateBuffer(clContext, CL_MEM_READ_WRITE, (buffers.Count() - 1) * alignedBufferSize + bufferSize, nullptr, &ret);
+			if (!CL_CHECK_RET_VALUE(ret))
+				return;
 
-			//TODO lock here and make the write async by using events
+			//TODO lock here and make write async by using events
 			if (particles != nullptr)
-				CL_CALL(clEnqueueWriteBuffer(clCommandQueue, bufferCL, CL_TRUE, 0, bufferSize, particles, 0, nullptr, nullptr));
+			{
+				ret = clEnqueueWriteBuffer(clCommandQueue, newBufferCL(), CL_TRUE, 0, bufferSize, particles, 0, nullptr, nullptr);
+				if (!CL_CHECK_RET_VALUE(ret))
+					return;
+			}
 		}
 
-		for (uintMem i = 0; i < buffers.Count(); ++i)
-			buffers[i].CreateBuffer(bufferCL, alignedBufferSize * i, bufferSize, false);
+		Array<ParticlesBuffer> newBuffers{ buffers.Count(), clCommandQueue };
+
+		for (uintMem i = 0; i < newBuffers.Count(); ++i)
+			newBuffers[i].CreateBuffer(newBufferCL(), alignedBufferSize * i, bufferSize, false);
+
+		bufferGL = std::move(newBufferGL);
+		bufferCL = newBufferCL();
+		CL_CALL(clRetainMemObject(bufferCL)); // newBufferCL drops its own reference when it goes out of scope
+		buffers = std::move(newBuffers);
 	}
 
 	RenderableGPUParticleBufferManagerWithoutCLGLInterop::ParticlesBuffer::ParticlesBuffer(cl_command_queue clCommandQueue)
-		: lock(clCommandQueue), copyForRenderingFinishedEvent(NULL), buffer(NULL), copyRequiredForRendering(false)
+		: lock(clCommandQueue), copyForRenderingFinishedEvent(nullptr), buffer(nullptr), copyRequiredForRendering(false)
 	{
 	}
 	RenderableGPUParticleBufferManagerWithoutCLGLInterop::ParticlesBuffer::~ParticlesBuffer()
 	{
-		if (buffer != NULL)
+		if (buffer != nullptr)
 			CL_CALL(clReleaseMemObject(buffer));
 
-		if (copyForRenderingFinishedEvent != NULL)
+		if (copyForRenderingFinishedEvent != nullptr)
 			CL_CALL(clReleaseEvent(copyForRenderingFinishedEvent));
 	}
 	void RenderableGPUParticleBufferManagerWithoutCLGLInterop::ParticlesBuffer::CreateBuffer(cl_mem parentBuffer, uintMem offset, uintMem size, bool copyRequiredForRendering)
 	{
-		if (buffer != NULL)
+		if (buffer != nullptr)
 		{
 			lock.WaitForReadToFinish();
 			lock.WaitForWriteToFinish();
 
 			CL_CALL(clReleaseMemObject(buffer));
+			buffer = nullptr;
 		}
 
-		if (parentBuffer != NULL)
+		if (parentBuffer != nullptr)
 		{
 			cl_buffer_region region{
 					.origin = offset,
@@ -243,11 +267,13 @@ namespace SPH
 	{
 		PrepareForRendering(bufferGL, bufferSize);
 
-		if (copyForRenderingFinishedEvent != NULL)
+		if (copyForRenderingFinishedEvent != nullptr)
 		{
-			CL_CALL(clWaitForEvents(1, &copyForRenderingFinishedEvent), ResourceLockGuard());
-			CL_CALL(clReleaseEvent(copyForRenderingFinishedEvent), ResourceLockGuard());
-			copyForRenderingFinishedEvent = NULL;
+			CL_CHECK_RET_VALUE(clWaitForEvents(1, &copyForRenderingFinishedEvent));
+			CL_CALL(clReleaseEvent(copyForRenderingFinishedEvent), { });
+			copyForRenderingFinishedEvent = nullptr;
+
+			bufferGL.UnmapBuffer();
 		}
 
 		//No locks are made because the rendering buffer is sperate from the simulation buffers. The lock is locked while copying data in PrepareForRendering
@@ -258,14 +284,28 @@ namespace SPH
 		if (!copyRequiredForRendering || bufferSize == 0)
 			return;
 
-		cl_event lockAcquiredEvent = NULL;
+		cl::Event lockAcquiredEvent;
 		void* map = bufferGL.MapBufferRange(0, bufferSize, Graphics::OpenGL::GraphicsBufferMapOptions::InvalidateBuffer);
 
-		lock.LockRead(&lockAcquiredEvent);
-		CL_CALL(clEnqueueReadBuffer(lock.GetCommandQueue(), buffer, CL_FALSE, 0, bufferSize, map, lockAcquiredEvent == NULL ? 0 : 1, lockAcquiredEvent == NULL ? nullptr : &lockAcquiredEvent, &copyForRenderingFinishedEvent));
+		lock.LockRead(&lockAcquiredEvent());
+		CL_CALL(clEnqueueReadBuffer(lock.GetCommandQueue(), buffer, CL_FALSE, 0, bufferSize, map, lockAcquiredEvent() == nullptr ? 0 : 1, lockAcquiredEvent() == nullptr ? nullptr : &lockAcquiredEvent(), &copyForRenderingFinishedEvent));
 		lock.UnlockRead({ copyForRenderingFinishedEvent });
 
-		bufferGL.UnmapBuffer();
 		copyRequiredForRendering = false;
+	}
+	void RenderableGPUParticleBufferManagerWithoutCLGLInterop::ParticlesBuffer::Flush(Graphics::OpenGL::ImmutableMappedGraphicsBuffer& bufferGL)
+	{
+		//A pending copy for rendering writes into the mapped GL buffer, so it must finish before the buffer is unmapped or freed
+		if (copyForRenderingFinishedEvent != nullptr)
+		{
+			CL_CALL(clWaitForEvents(1, &copyForRenderingFinishedEvent));
+			CL_CALL(clReleaseEvent(copyForRenderingFinishedEvent));
+			copyForRenderingFinishedEvent = nullptr;
+
+			bufferGL.UnmapBuffer();
+		}
+
+		lock.WaitForReadToFinish();
+		lock.WaitForWriteToFinish();
 	}
 }

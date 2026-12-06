@@ -1,4 +1,5 @@
 #ifndef CL_COMPILER
+#include <cstddef>
 #include "CompatibilityHeaderC++.h"
 #include "SPHFunctions.h"
 
@@ -54,6 +55,11 @@ namespace SPH
 	};
 
 #ifndef CL_COMPILER
+	// These structs are duplicated in include/SPH/Core/Particles.h, which pins the same numbers.
+	static_assert(sizeof(DynamicParticle) == 32 && offsetof(DynamicParticle, velocityAndHash) == 16, "DynamicParticle layout changed, update Particles.h");
+	static_assert(sizeof(StaticParticle) == 16, "StaticParticle layout changed, update Particles.h");
+	static_assert(sizeof(ParticleBehaviourParameters) == 44, "ParticleBehaviourParameters layout changed, update Particles.h");
+	static_assert(sizeof(Triangle) == 36, "Triangle layout changed, update SimulationEngineCPU.cpp");
 }
 
 namespace SPH::Details
@@ -68,9 +74,9 @@ namespace SPH::Details
 		return as_uint3(convert_int3_rtn(value));
 #else
 		return Vec3u(
-			static_cast<uint>(std::floorf(value.x)), 
-			static_cast<uint>(std::floorf(value.y)), 
-			static_cast<uint>(std::floorf(value.z))
+			static_cast<uint>(static_cast<int>(std::floorf(value.x))),
+			static_cast<uint>(static_cast<int>(std::floorf(value.y))),
+			static_cast<uint>(static_cast<int>(std::floorf(value.z)))
 		);
 #endif
 	}
@@ -139,14 +145,14 @@ namespace SPH::Details
 	}
 	inline float Noise(float x)
 	{
-		float ptr = 0.0f;
-		return modf(sin(x * 112.9898f) * 43758.5453f, &ptr);
+		float value = sin(x * 112.9898f) * 43758.5453f;
+		return value - floor(value);
 	}
 	inline Vec3f RandomDirection(float x)
 	{
 		//https://math.stackexchange.com/questions/44689/how-to-find-a-random-axis-or-unit-vector-in-3d
 		float theta = Noise(x) * 2 * 3.1415f;
-		float z = Noise(x) * 2 - 1;
+		float z = Noise(x + 1.0f) * 2 - 1;
 
 		float s = sin(theta);
 		float c = cos(theta);
